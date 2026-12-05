@@ -148,10 +148,8 @@
       <div id="productMsg" class="box warn hidden"></div>
 
       <div class="step" style="margin-top:20px"><div class="num" id="n2">2</div><h2 style="margin:0">Add your video</h2></div>
-      <span class="hint">For the best quality, film it in your phone's normal Camera app first. Then tap the button below and pick it. It starts uploading right away.</span>
+      <span class="hint">Film it in your phone's normal Camera app first (sideways is best). Then tap the button and pick it. It starts uploading right away.</span>
       <button class="big" id="pickBtn" type="button">Choose video from my camera roll</button>
-      <button class="secondary" id="recordBtn" type="button">Quick record here (lower quality)</button>
-      <input type="file" id="recordInput" accept="video/*" capture="environment" class="hidden">
       <input type="file" id="pickInput" accept="video/*" class="hidden">
       <div id="uploadBox" class="hidden">
         <div class="hint" id="videoInfo" style="margin-top:10px"></div>
@@ -372,9 +370,7 @@
   }
 
   // ---------- video: record, then upload right away ----------
-  $('recordBtn').onclick = function () { $('recordInput').click(); };
   $('pickBtn').onclick = function () { $('pickInput').click(); };
-  $('recordInput').addEventListener('change', function () { if (this.files[0]) startVideo(this.files[0]); this.value = ''; });
   $('pickInput').addEventListener('change', function () { if (this.files[0]) startVideo(this.files[0]); this.value = ''; });
   $('retryBtn').onclick = function () { if (up && up.file) startVideo(up.file); };
 
