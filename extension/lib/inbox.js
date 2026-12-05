@@ -10,7 +10,7 @@ const PARALLEL = 3;
 // Fields the extension is allowed to change on a job card. Anything starting with "_" stays in memory only.
 const SAVE_FIELDS = [
   'id', 'asins', 'status', 'title', 'thumbMode', 'frameTime', 'overlayText', 'overlayPos',
-  'reviewerNote', 'error', 'warnings', 'uploadedAt', 'updatedAt', 'upcMatched', 'parentApplied'
+  'reviewerNote', 'error', 'warnings', 'uploadedAt', 'updatedAt', 'upcMatched', 'parentApplied', 'overlayStyle'
 ];
 
 export function parseAsins(text) {

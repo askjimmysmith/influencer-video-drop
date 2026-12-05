@@ -53,8 +53,7 @@ export const DEFAULT_SETTINGS = {
   allowFirstResult: true,
   autoThumb: true,
   parentMode: 'both',       // when a product has a parent ASIN: tag the child AND the parent (Jimmy's rule)
-  overlayDefault: '',
-  overlayPos: 'bottom',
+  thumbTemplate: 'Worth it?', // default thumbnail look
   aiProvider: 'none',       // 'none' | 'xai' | 'anthropic'
   aiKey: '',
   aiModel: '',

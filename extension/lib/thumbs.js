@@ -50,6 +50,36 @@ export class FrameGrabber {
     return best;
   }
 
+  /** The n best-looking frames, spread across the video. Returns [{ t, canvas }] (small previews). */
+  async topFrames(n = 4) {
+    await this.ready;
+    const d = this.duration;
+    if (!d) return [];
+    const scored = [];
+    for (let i = 0; i < 14; i++) {
+      const t = d * (0.06 + 0.88 * (i / 13));
+      await this.seek(t);
+      scored.push({ t, score: frameScore(this.video) });
+    }
+    scored.sort((a, b) => b.score - a.score);
+    const picked = [];
+    for (const f of scored) {
+      if (picked.every((p) => Math.abs(p.t - f.t) > d * 0.08)) picked.push(f);
+      if (picked.length === n) break;
+    }
+    picked.sort((a, b) => a.t - b.t);
+    const out = [];
+    for (const f of picked) {
+      await this.seek(f.t);
+      const c = document.createElement('canvas');
+      const w = 320, h = Math.round(320 * (this.video.videoHeight || 9) / (this.video.videoWidth || 16));
+      c.width = w; c.height = h;
+      c.getContext('2d').drawImage(this.video, 0, 0, w, h);
+      out.push({ t: f.t, canvas: c });
+    }
+    return out;
+  }
+
   dispose() {
     try { this.video.removeAttribute('src'); this.video.load(); } catch (e) {}
     URL.revokeObjectURL(this.url);
@@ -87,7 +117,7 @@ function frameScore(video) {
 
 // Amazon wants thumbnails at least 640px wide. We always make a 1280x720 (16:9) image.
 // Vertical videos get centered, with a blurred, darker copy filling the sides.
-export function renderCanvas(source, { overlayText = '', overlayPos = 'bottom' } = {}) {
+export function renderCanvas(source, { overlayText = '', overlayPos = 'bottom', overlayStyle = 'yellow' } = {}) {
   const W = 1280, H = 720;
   const sw = source.videoWidth || source.width || W;
   const sh = source.videoHeight || source.height || H;
@@ -114,20 +144,31 @@ export function renderCanvas(source, { overlayText = '', overlayPos = 'bottom' }
     const dw = sw * fg, dh = sh * fg;
     ctx.drawImage(source, (W - dw) / 2, (H - dh) / 2, dw, dh);
   }
-  drawOverlay(ctx, W, H, String(overlayText || '').trim(), overlayPos);
+  drawOverlay(ctx, W, H, String(overlayText || '').trim(), overlayPos, overlayStyle);
   return canvas;
 }
 
-function drawOverlay(ctx, w, h, text, pos) {
+// Ready-made looks you can click in the review panel.
+export const THUMB_TEMPLATES = [
+  { name: 'Worth it?', overlayText: 'Worth it?', overlayPos: 'bottom', overlayStyle: 'yellow' },
+  { name: 'Honest Review', overlayText: 'Honest Review', overlayPos: 'top', overlayStyle: 'banner' },
+  { name: 'Watch Before You Buy', overlayText: 'Watch Before You Buy', overlayPos: 'bottom', overlayStyle: 'banner' },
+  { name: 'Does It Work?', overlayText: 'Does It Work?', overlayPos: 'bottom', overlayStyle: 'yellow' },
+  { name: 'Game Changer?', overlayText: 'Game Changer?', overlayPos: 'top', overlayStyle: 'badge' },
+  { name: 'No text', overlayText: '', overlayPos: 'bottom', overlayStyle: 'yellow' }
+];
+
+function drawOverlay(ctx, w, h, text, pos, style = 'yellow') {
   if (!text) return;
   const pad = Math.round(Math.min(w, h) * 0.05);
   const base = Math.min(w, h);
   const font = (size) => `900 ${size}px "Arial Black", Impact, "Helvetica Neue", sans-serif`;
+  const maxW = style === 'badge' ? w * 0.6 : w - pad * 2;
 
   const fitSize = (lines) => {
-    let size = Math.round(base * 0.16);
+    let size = Math.round(base * (style === 'yellow' ? 0.16 : 0.12));
     ctx.font = font(size);
-    while (size > 14 && Math.max(...lines.map((l) => ctx.measureText(l).width)) > w - pad * 2) {
+    while (size > 14 && Math.max(...lines.map((l) => ctx.measureText(l).width)) > maxW) {
       size -= 2;
       ctx.font = font(size);
     }
@@ -137,7 +178,7 @@ function drawOverlay(ctx, w, h, text, pos) {
   let lines = [text];
   let size = fitSize(lines);
   const words = text.split(/\s+/);
-  if (size < base * 0.1 && words.length > 1) {
+  if (size < base * 0.09 && words.length > 1) {
     const mid = Math.ceil(words.length / 2);
     lines = [words.slice(0, mid).join(' '), words.slice(mid).join(' ')];
     size = fitSize(lines);
@@ -146,18 +187,45 @@ function drawOverlay(ctx, w, h, text, pos) {
   ctx.font = font(size);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
+  const lineH = size * 1.12;
+  const blockH = lineH * lines.length;
+  let top = pos === 'top' ? pad : pos === 'middle' ? h / 2 - blockH / 2 : h - pad - blockH;
+
+  if (style === 'banner') {
+    // Dark band across the full width, white text.
+    ctx.fillStyle = 'rgba(0,0,0,0.72)';
+    ctx.fillRect(0, top - pad * 0.5, w, blockH + pad);
+    ctx.fillStyle = '#ffffff';
+    lines.forEach((line, i) => ctx.fillText(line, w / 2, top + lineH * (i + 0.5)));
+    return;
+  }
+  if (style === 'badge') {
+    // Rounded red tag in the corner, white text.
+    const tw = Math.max(...lines.map((l) => ctx.measureText(l).width));
+    const bw = tw + pad * 1.6, bh = blockH + pad * 0.8;
+    const bx = w - pad - bw, by = top;
+    ctx.fillStyle = '#d62828';
+    const r = Math.min(24, bh / 3);
+    ctx.beginPath();
+    ctx.moveTo(bx + r, by); ctx.lineTo(bx + bw - r, by); ctx.quadraticCurveTo(bx + bw, by, bx + bw, by + r);
+    ctx.lineTo(bx + bw, by + bh - r); ctx.quadraticCurveTo(bx + bw, by + bh, bx + bw - r, by + bh);
+    ctx.lineTo(bx + r, by + bh); ctx.quadraticCurveTo(bx, by + bh, bx, by + bh - r);
+    ctx.lineTo(bx, by + r); ctx.quadraticCurveTo(bx, by, bx + r, by);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    lines.forEach((line, i) => ctx.fillText(line, bx + bw / 2, by + pad * 0.4 + lineH * (i + 0.5)));
+    return;
+  }
+  // Default: big yellow text with a thick black outline.
   ctx.lineJoin = 'round';
   ctx.lineWidth = Math.max(4, size * 0.16);
   ctx.strokeStyle = '#000000';
   ctx.fillStyle = '#FFE100';
-  const lineH = size * 1.08;
-  const blockH = lineH * lines.length;
-  let y = pos === 'top' ? pad + lineH / 2 : pos === 'middle' ? h / 2 - blockH / 2 + lineH / 2 : h - pad - blockH + lineH / 2;
-  for (const line of lines) {
+  lines.forEach((line, i) => {
+    const y = top + lineH * (i + 0.5);
     ctx.strokeText(line, w / 2, y);
     ctx.fillText(line, w / 2, y);
-    y += lineH;
-  }
+  });
 }
 
 export function canvasToJpeg(canvas, quality = 0.9) {
