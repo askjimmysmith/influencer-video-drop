@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <style>
+    :root { --brand:#1f3a5f; --ink:#16202c; --muted:#5d6b7a; --line:#e2e6eb; --ok:#1e7f4f; --err:#b42318; --warn:#8a5a00; --soft:#f3f6fa; }
+    * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; background:#f6f7f9; color:var(--ink); font-size:16px; line-height:1.45; }
+    .wrap { max-width:560px; margin:0 auto; padding:16px 14px 60px; }
+    header { text-align:center; margin:4px 0 14px; }
+    header h1 { margin:0; font-size:22px; }
+    header p { margin:2px 0 0; color:var(--muted); font-size:14px; }
+    .card { background:#fff; border:1px solid var(--line); border-radius:14px; padding:16px; margin-bottom:12px; }
+    h2 { font-size:17px; margin:0 0 8px; }
+    .step { display:flex; gap:10px; align-items:center; margin:0 0 8px; }
+    .num { width:28px; height:28px; border-radius:50%; background:var(--brand); color:#fff; font-weight:700; display:flex; align-items:center; justify-content:center; font-size:14px; flex:none; }
+    .num.done { background:var(--ok); }
+    label.f { display:block; font-weight:600; margin:12px 0 4px; }
+    .hint { font-weight:400; color:var(--muted); font-size:13px; display:block; }
+    input[type=text], input[type=email], input[type=tel], textarea { width:100%; padding:12px; border:1px solid var(--line); border-radius:10px; font:inherit; background:#fff; }
+    button { width:100%; border:0; border-radius:12px; padding:15px; font-size:16px; font-weight:700; background:var(--brand); color:#fff; cursor:pointer; margin-top:12px; }
+    button.secondary { background:#fff; color:var(--brand); border:1px solid var(--line); }
+    button.big { padding:20px; font-size:18px; }
+    button:disabled { opacity:.5; }
+    .row2 { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+    .row2 button { margin-top:8px; }
+    .hidden { display:none !important; }
+    .chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+    .chip { background:#e8f0fb; color:var(--brand); border-radius:999px; padding:5px 10px; font-size:13px; font-weight:600; display:inline-flex; gap:6px; align-items:center; }
+    .chip.upc { background:#efe8fb; color:#5b3cc4; }
+    .chip b { cursor:pointer; font-weight:700; }
+    .box { border-radius:10px; padding:10px 12px; margin-top:10px; font-size:14px; }
+    .warn { background:#fff6e0; border:1px solid #f1d58a; color:var(--warn); }
+    .err { background:#fde8e6; border:1px solid #f3c3be; color:var(--err); }
+    .ok { background:#e3f4ea; border:1px solid #b9e2c8; color:var(--ok); }
+    .check { display:flex; gap:10px; align-items:flex-start; margin:10px 0; font-size:15px; }
+    .check input { margin-top:3px; width:20px; height:20px; flex:none; }
+    .bar { height:10px; background:var(--line); border-radius:999px; overflow:hidden; margin-top:10px; }
+    .bar div { height:100%; width:0; background:var(--ok); transition:width .3s; }
+    .assign { border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin-top:8px; display:flex; justify-content:space-between; gap:10px; align-items:center; }
+    .assign button { width:auto; margin:0; padding:8px 14px; font-size:14px; }
+    .assign small { color:var(--muted); display:block; }
+    table { width:100%; border-collapse:collapse; font-size:14px; }
+    td { padding:8px 4px; border-top:1px solid var(--line); vertical-align:top; }
+    .st { font-weight:700; white-space:nowrap; }
+    .st.ok { color:var(--ok); } .st.err { color:var(--err); } .st.wait { color:var(--muted); }
+    .who { display:flex; justify-content:space-between; align-items:center; }
+    .who a, a.link { color:var(--muted); font-size:14px; }
+    .stats { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+    .stat { background:var(--soft); border-radius:10px; padding:10px 12px; }
+    .stat b { display:block; font-size:20px; }
+    .stat span { color:var(--muted); font-size:13px; }
+    .terms { background:var(--soft); border-radius:12px; padding:12px; }
+    .tips li { margin-bottom:6px; }
+    .linkbox { word-break:break-all; background:var(--soft); border-radius:8px; padding:8px 10px; font-size:13px; margin-top:6px; }
+    details summary { cursor:pointer; color:var(--brand); font-weight:600; margin-top:12px; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Influencer Video Drop</h1>
+    <p>Film it. Tag it. Send it.</p>
+  </header>
+
+  <!-- Sign in -->
+  <div class="card" id="signin">
+    <h2>Enter your code</h2>
+    <input type="text" id="code" placeholder="IVD-XXXXXX" autocapitalize="characters" autocomplete="off">
+    <button id="signinBtn">Continue</button>
+    <div id="signinErr" class="box err hidden"></div>
+    <p style="text-align:center;margin:14px 0 0"><a href="#" class="link" id="showJoin">New here? Join with an invite code</a></p>
+  </div>
+
+  <!-- Join -->
+  <div class="card hidden" id="join">
+    <h2>Join the team</h2>
+    <label class="f">Full name</label>
+    <input type="text" id="jName" autocomplete="name" placeholder="First and last name">
+    <label class="f">Email</label>
+    <input type="email" id="jEmail" autocomplete="email">
+    <label class="f">Phone <span class="hint">Optional</span></label>
+    <input type="tel" id="jPhone" autocomplete="tel">
+    <label class="f">Invite code <span class="hint">The person who invited you has this.</span></label>
+    <input type="text" id="jCode" autocapitalize="characters" autocomplete="off">
+    <button id="joinBtn">Join</button>
+    <div id="joinErr" class="box err hidden"></div>
+    <p style="text-align:center;margin:14px 0 0"><a href="#" class="link" id="showSignin">I already have a code</a></p>
+  </div>
+
+  <div id="app" class="hidden">
+    <div class="card who">
+      <div>Hi <strong id="who"></strong></div>
+      <a href="#" id="signout">Not you?</a>
+    </div>
+
+    <!-- Save to home screen -->
+    <div class="card hidden" id="homeCard">
+      <h2>Put this on your home screen</h2>
+      <p class="hint" style="font-size:14px">This is your personal link. Open it on your phone, then:</p>
+      <p style="font-size:14px;margin:6px 0"><strong>iPhone:</strong> tap Share, then "Add to Home Screen".<br><strong>Android:</strong> tap the three dots, then "Add to Home screen".</p>
+      <div class="linkbox" id="myLink"></div>
+      <div class="row2">
+        <button class="secondary" id="copyLink">Copy my link</button>
+        <button class="secondary" id="hideHome">Got it</button>
+      </div>
+    </div>
+
+    <!-- One-time agreement -->
+    <div class="card hidden" id="agreeCard">
+      <h2>Filmer agreement</h2>
+      <p class="hint" style="font-size:14px">You only do this once. After this, each video takes one checkbox.</p>
+      <div class="terms">
+        <div id="agreeList"></div>
+        <label class="f">Type your full legal name to sign</label>
+        <input type="text" id="signedName" autocomplete="name" placeholder="First and last name">
+      </div>
+      <button id="agreeBtn">I agree</button>
+      <div id="agreeErr" class="box err hidden"></div>
+    </div>
+
+    <div class="card hidden" id="assignCard">
+      <h2>Products to film</h2>
+      <span class="hint">Tap "Use" to tag that product.</span>
+      <div id="assignList"></div>
+    </div>
+
+    <!-- New video -->
+    <div class="card" id="formCard">
+      <div class="step"><div class="num" id="n1">1</div><h2 style="margin:0">Tag the product</h2></div>
+      <span class="hint">In the Amazon app, tap Share on the product and copy the link. Paste it here. Or scan the barcode on the box.</span>
+      <textarea id="asins" rows="2" placeholder="Paste the Amazon link here"></textarea>
+      <div class="row2">
+        <button class="secondary" id="pasteBtn" type="button">Paste link</button>
+        <button class="secondary" id="scanBtn" type="button">Scan barcode</button>
+      </div>
+      <input type="file" id="scanInput" accept="image/*" capture="environment" class="hidden">
+      <div class="chips" id="chips"></div>
+      <div id="productMsg" class="box warn hidden"></div>
+
+      <div class="step" style="margin-top:20px"><div class="num" id="n2">2</div><h2 style="margin:0">Record the video</h2></div>
+      <span class="hint">It starts uploading as soon as you stop recording.</span>
+      <button class="big" id="recordBtn" type="button">Record video</button>
+      <button class="secondary" id="pickBtn" type="button">Choose from my camera roll</button>
+      <input type="file" id="recordInput" accept="video/*" capture="environment" class="hidden">
+      <input type="file" id="pickInput" accept="video/*" class="hidden">
+      <div id="uploadBox" class="hidden">
+        <div class="hint" id="videoInfo" style="margin-top:10px"></div>
+        <div class="bar"><div id="barFill"></div></div>
+        <div class="hint" id="uploadText" style="margin-top:4px"></div>
+        <button class="secondary hidden" id="retryBtn" type="button">Try the upload again</button>
+      </div>
+
+      <details>
+        <summary>More options (title idea, notes, thumbnail)</summary>
+        <label class="f">Title idea <span class="hint">Example: Is it worth it? RunStar Bathroom Scale!</span></label>
+        <input type="text" id="titleIdea" maxlength="100">
+        <label class="f">Notes</label>
+        <textarea id="notes" rows="2"></textarea>
+        <label class="f">Thumbnail picture <span class="hint">Skip it and we make one from your video.</span></label>
+        <input type="file" id="thumb" accept="image/jpeg,image/png,image/webp">
+      </details>
+
+      <div class="step" style="margin-top:20px"><div class="num" id="n3">3</div><h2 style="margin:0">Send it</h2></div>
+      <label class="check"><input type="checkbox" id="confirm"> <span id="confirmText"></span></label>
+      <button id="sendBtn" class="big">Send video</button>
+      <div id="sendErr" class="box err hidden"></div>
+    </div>
+
+    <div class="card hidden" id="doneCard">
+      <div class="box ok" style="margin-top:0"><strong>Got it!</strong> Your video ID is <strong id="doneId"></strong>.</div>
+      <button id="anotherBtn" class="big">Film another one</button>
+    </div>
+
+    <div class="card">
+      <h2>My earnings this year</h2>
+      <p class="hint" id="rateLine"></p>
+      <div class="stats">
+        <div class="stat"><b id="eApproved">0</b><span>Videos approved</span></div>
+        <div class="stat"><b id="eEarned">$0</b><span>Earned</span></div>
+        <div class="stat"><b id="ePaid">$0</b><span>Paid to you</span></div>
+        <div class="stat"><b id="eOwed">$0</b><span>Coming to you</span></div>
+      </div>
+      <div class="box warn hidden" id="w9Ask">Please upload your W-9 (at the bottom of this page) so we can keep paying you.</div>
+    </div>
+
+    <div class="card">
+      <h2>My recent videos</h2>
+      <div id="recent"><span class="hint">Nothing yet.</span></div>
+    </div>
+
+    <div class="card">
+      <h2>Filming tips</h2>
+      <ul class="tips">
+        <li>Show the product and say what it is in the first 3 seconds.</li>
+        <li>Show the label or box so the brand is clear. Then use it on camera.</li>
+        <li>Be honest. Say what you like and what you don't.</li>
+        <li>Turn your phone sideways. Good light, quiet room, 45 seconds to 2 minutes.</li>
+        <li>Don't mention prices, sales, coupons, or other stores. No music.</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <h2>Tax form (W-9)</h2>
+      <span class="hint">Upload your filled-out, signed IRS Form W-9 (PDF or photo). Only the account owner can see it. Blank form: irs.gov/FormW9</span>
+      <input type="file" id="w9File" accept="application/pdf,image/*" style="margin-top:10px">
+      <button class="secondary" id="w9Btn">Upload W-9</button>
+      <div id="w9Msg" class="hint" style="margin-top:8px"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+  var START_CODE = <?!= JSON.stringify(startCode || '') ?>;
+  var code = '';
+  var me = null;
+  var terms = null;
+  var upcs = [];            // barcodes scanned
+  var resolved = {};        // share link -> ASIN
+  var up = null;            // current video upload
+  var sending = false;
+
+  function $(id) { return document.getElementById(id); }
+  function show(el, on) { el.classList.toggle('hidden', !on); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]; }); }
+  function money(n) { return '$' + Number(n || 0).toFixed(2).replace(/\.00$/, ''); }
+  function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function store(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} }
+  function load(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+
+  function call(fn) {
+    var args = Array.prototype.slice.call(arguments, 1);
+    return new Promise(function (resolve, reject) {
+      var r = google.script.run.withSuccessHandler(resolve).withFailureHandler(function (e) { reject(new Error(e && e.message ? e.message : String(e))); });
+      r[fn].apply(r, args);
+    });
+  }
+
+  // ---------- products ----------
+  function parseAsins(text) {
+    var found = [];
+    var src = String(text || '').toUpperCase();
+    var re = /(?:\/DP\/|\/GP\/PRODUCT\/|ASIN=)([A-Z0-9]{10})|\b(B0[A-Z0-9]{8})\b/g;
+    var m;
+    while ((m = re.exec(src))) { var a = m[1] || m[2]; if (a && found.indexOf(a) < 0) found.push(a); }
+    Object.keys(resolved).forEach(function (u) { if (resolved[u] && text.indexOf(u) >= 0 && found.indexOf(resolved[u]) < 0) found.push(resolved[u]); });
+    return found;
+  }
+  function shortLinks(text) { return String(text || '').match(/https?:\/\/(?:a\.co|amzn\.to|amzn\.com)\/[^\s]+/gi) || []; }
+
+  function renderChips() {
+    var asins = parseAsins($('asins').value);
+    $('chips').innerHTML = asins.map(function (a) { return '<span class="chip">' + a + '</span>'; }).join('') +
+      upcs.map(function (u, i) { return '<span class="chip upc">Barcode ' + esc(u) + ' <b data-i="' + i + '">x</b></span>'; }).join('');
+    $('n1').classList.toggle('done', asins.length + upcs.length > 0);
+    return asins;
+  }
+
+  var checkTimer = null;
+  function onProductsChanged() {
+    var text = $('asins').value;
+    var pending = shortLinks(text).filter(function (u) { return !(u in resolved); });
+    pending.forEach(function (u) {
+      resolved[u] = null;
+      call('resolveLink', code, u).then(function (a) {
+        resolved[u] = a;
+        if (!a) showProductMsg('That link did not lead to a product. Try copying it again, or scan the barcode.');
+        onProductsChanged();
+      }).catch(function () {});
+    });
+    var asins = renderChips();
+    clearTimeout(checkTimer);
+    if (!asins.length) { if (!pending.length) show($('productMsg'), false); return; }
+    checkTimer = setTimeout(function () {
+      call('checkAsins', code, asins).then(function (w) {
+        if (w.length) showProductMsg(w.map(esc).join('<br>') + '<br><em>Check with the team before filming so nobody makes the same video twice.</em>');
+        else show($('productMsg'), false);
+      }).catch(function () {});
+    }, 500);
+  }
+  function showProductMsg(html) { $('productMsg').innerHTML = html; show($('productMsg'), true); }
+  $('asins').addEventListener('input', onProductsChanged);
+  $('chips').addEventListener('click', function (e) {
+    var b = e.target.closest('b[data-i]');
+    if (b) { upcs.splice(Number(b.dataset.i), 1); renderChips(); }
+  });
+
+  $('pasteBtn').onclick = async function () {
+    try {
+      var t = await navigator.clipboard.readText();
+      if (t) { $('asins').value = ($('asins').value ? $('asins').value + '\n' : '') + t.trim(); onProductsChanged(); }
+    } catch (e) {
+      $('asins').focus();
+      showProductMsg('Press and hold in the box above, then tap Paste.');
+    }
+  };
+
+  // Barcode: take a photo, read it on the phone.
+  $('scanBtn').onclick = function () { $('scanInput').click(); };
+  $('scanInput').addEventListener('change', async function () {
+    var f = this.files[0];
+    this.value = '';
+    if (!f) return;
+    showProductMsg('Reading the barcode...');
+    try {
+      var value = await readBarcode(f);
+      if (!value) throw new Error('none');
+      value = String(value).trim();
+      if (/^B0[A-Z0-9]{8}$/i.test(value)) { $('asins').value = ($('asins').value ? $('asins').value + '\n' : '') + value.toUpperCase(); }
+      else if (/^\d{8,14}$/.test(value)) { if (upcs.indexOf(value) < 0) upcs.push(value); }
+      else throw new Error('That looks like a store label, not the product barcode. Scan the UPC barcode on the box.');
+      show($('productMsg'), false);
+      onProductsChanged();
+    } catch (e) {
+      showProductMsg(e.message && e.message !== 'none' ? esc(e.message) : 'Could not read that barcode. Get close, fill the picture with the barcode, and try again. Or paste the Amazon link.');
+    }
+  });
+
+  function loadScript(src) {
+    return new Promise(function (resolve, reject) {
+      if (window.ZXing) return resolve();
+      var s = document.createElement('script');
+      s.src = src; s.onload = resolve; s.onerror = function () { reject(new Error('Could not load the barcode reader.')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  async function shrink(file) {
+    var bmp = await createImageBitmap(file);
+    var scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+    var c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    return c;
+  }
+
+  async function readBarcode(file) {
+    var canvas = await shrink(file);
+    if ('BarcodeDetector' in window) {
+      try {
+        var bd = new BarcodeDetector({ formats: ['ean_13', 'upc_a', 'upc_e', 'ean_8', 'code_128'] });
+        var r = await bd.detect(canvas);
+        if (r.length) return r[0].rawValue;
+      } catch (e) {}
+    }
+    await loadScript('https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js');
+    var reader = new ZXing.BrowserMultiFormatReader();
+    var res = await reader.decodeFromImageUrl(canvas.toDataURL('image/jpeg', 0.92));
+    return res && res.getText();
+  }
+
+  // ---------- video: record, then upload right away ----------
+  $('recordBtn').onclick = function () { $('recordInput').click(); };
+  $('pickBtn').onclick = function () { $('pickInput').click(); };
+  $('recordInput').addEventListener('change', function () { if (this.files[0]) startVideo(this.files[0]); this.value = ''; });
+  $('pickInput').addEventListener('change', function () { if (this.files[0]) startVideo(this.files[0]); this.value = ''; });
+  $('retryBtn').onclick = function () { if (up && up.file) startVideo(up.file); };
+
+  function readB64(blob) {
+    return new Promise(function (resolve, reject) {
+      var fr = new FileReader();
+      fr.onload = function () { resolve(String(fr.result).split(',')[1] || ''); };
+      fr.onerror = function () { reject(fr.error); };
+      fr.readAsDataURL(blob);
+    });
+  }
+  function guessType(file, kind) {
+    if (file.type) return file.type;
+    var n = file.name.toLowerCase();
+    if (/\.mov$/.test(n)) return 'video/quicktime';
+    if (/\.png$/.test(n)) return 'image/png';
+    return kind === 'video' ? 'video/mp4' : 'image/jpeg';
+  }
+
+  async function uploadFile(file, kind, id, onProgress, job) {
+    var start = await call('startUpload', code, id, kind, file.name || ('video.' + (kind === 'video' ? 'mp4' : 'jpg')), guessType(file, kind), file.size);
+    var size = start.chunkSize, offset = 0, fails = 0;
+    while (true) {
+      if (job && job.cancelled) throw new Error('cancelled');
+      try {
+        var b64 = await readB64(file.slice(offset, Math.min(offset + size, file.size)));
+        var r = await call('uploadChunk', start.token, b64, offset);
+        if (r.done) return r.fileId;
+        offset = r.next; fails = 0;
+        onProgress(offset / file.size);
+      } catch (e) {
+        if (job && job.cancelled) throw e;
+        fails++;
+        if (fails > 6) throw e;
+        await wait(2000 * fails);
+        var st = await call('uploadStatus', start.token).catch(function () { return null; });
+        if (st && st.done) return st.fileId;
+        if (st) offset = st.next;
+      }
+    }
+  }
+
+  function startVideo(file) {
+    if (up) up.cancelled = true;
+    var job = { file: file, id: null, fileId: null, error: null, cancelled: false, progress: 0 };
+    up = job;
+    show($('uploadBox'), true);
+    show($('retryBtn'), false);
+    $('n2').classList.remove('done');
+    $('videoInfo').textContent = 'Video: ' + (file.size / 1048576).toFixed(0) + ' MB';
+    $('barFill').style.width = '0';
+    $('uploadText').textContent = 'Starting upload...';
+    job.promise = (async function () {
+      if (!job.id) job.id = (await call('beginSubmission', code)).id;
+      job.fileId = await uploadFile(file, 'video', job.id, function (p) {
+        job.progress = p;
+        if (up !== job) return;
+        $('barFill').style.width = Math.round(p * 100) + '%';
+        $('uploadText').textContent = 'Uploading ' + Math.round(p * 100) + '%. Keep this page open. Wi-Fi is fastest.';
+        updateSendBtn();
+      }, job);
+      return job.fileId;
+    })();
+    job.promise.then(function () {
+      if (up !== job) return;
+      $('barFill').style.width = '100%';
+      $('uploadText').textContent = 'Video uploaded.';
+      $('n2').classList.add('done');
+      updateSendBtn();
+    }).catch(function (e) {
+      if (job.cancelled || up !== job) return;
+      job.error = e;
+      $('uploadText').textContent = 'Upload stopped: ' + e.message;
+      show($('retryBtn'), true);
+      updateSendBtn();
+    });
+    updateSendBtn();
+  }
+
+  function updateSendBtn() {
+    if (sending) return;
+    if (up && !up.fileId && !up.error) $('sendBtn').textContent = 'Send video (waiting for upload ' + Math.round((up.progress || 0) * 100) + '%)';
+    else $('sendBtn').textContent = 'Send video';
+  }
+
+  // ---------- agreement ----------
+  function agreementStatements(t) {
+    var co = t.company, rate = money(t.rate);
+    return [
+      'I film these videos myself. They are my original work, and I have permission from anyone who appears or speaks in them.',
+      'Every video I send has never been posted anywhere, and I will never post, sell, or share any of them (or any version of them) anywhere else. That includes my own or anyone else\'s Amazon storefront, TikTok, YouTube, Instagram, Facebook, any other site, and any brand or creator.',
+      'For every video I send, I transfer full ownership to ' + co + ', including the right to use, edit, post, and earn from it anywhere, forever. I am paid ' + rate + ' for each video that is approved, and nothing more. Videos that are not approved are not paid.',
+      'I am an independent contractor, not an employee. I am responsible for my own taxes, and I will give ' + co + ' a W-9 when asked.',
+      'This agreement covers every video I send through Influencer Video Drop, until I am told the agreement has changed.'
+    ];
+  }
+
+  function renderAgreement(t) {
+    $('agreeList').innerHTML = agreementStatements(t).map(function (txt) {
+      return '<label class="check"><input type="checkbox" class="agree" data-text="' + esc(txt) + '"> <span>' + esc(txt) + '</span></label>';
+    }).join('') + '<p class="hint">Agreement version ' + esc(t.version) + '</p>';
+  }
+
+  $('agreeBtn').onclick = async function () {
+    var boxes = document.querySelectorAll('.agree');
+    var all = Array.prototype.every.call(boxes, function (b) { return b.checked; });
+    var name = $('signedName').value.trim();
+    show($('agreeErr'), false);
+    if (!all) { $('agreeErr').textContent = 'Please check every box.'; show($('agreeErr'), true); return; }
+    if (name.split(/\s+/).length < 2) { $('agreeErr').textContent = 'Type your first and last name.'; show($('agreeErr'), true); return; }
+    $('agreeBtn').disabled = true;
+    try {
+      await call('signAgreement', code, { agreed: true, signedName: name, statements: Array.prototype.map.call(boxes, function (b) { return b.getAttribute('data-text'); }) });
+      me.needsAgreement = false;
+      show($('agreeCard'), false);
+      show($('formCard'), true);
+    } catch (e) {
+      $('agreeErr').textContent = e.message; show($('agreeErr'), true);
+    } finally { $('agreeBtn').disabled = false; }
+  };
+
+  function confirmText(t) {
+    return 'I filmed this video myself, it has never been posted anywhere, and it follows my filmer agreement with ' + t.company + '.';
+  }
+
+  // ---------- send ----------
+  $('sendBtn').onclick = async function () {
+    if (sending) return;
+    show($('sendErr'), false);
+    var asins = parseAsins($('asins').value);
+    var problem = (!asins.length && !upcs.length) ? 'Tag the product first (step 1).'
+      : !up ? 'Record or choose your video (step 2).'
+      : !$('confirm').checked ? 'Check the box in step 3.' : '';
+    if (problem) { $('sendErr').textContent = problem; show($('sendErr'), true); return; }
+    if (up.error) { $('sendErr').textContent = 'The video upload stopped. Tap "Try the upload again".'; show($('sendErr'), true); return; }
+
+    sending = true;
+    $('sendBtn').disabled = true;
+    $('sendBtn').textContent = 'Sending...';
+    try {
+      var job = up;
+      var videoId = await job.promise;
+      var thumbId = '';
+      var thumb = $('thumb').files[0];
+      if (thumb) thumbId = await uploadFile(thumb, 'thumb', job.id, function () {});
+      var done = await call('finishSubmission', code, job.id, {
+        asins: asins, upcs: upcs,
+        titleIdea: $('titleIdea').value.trim(), notes: $('notes').value.trim(),
+        videoFileId: videoId, thumbFileId: thumbId, originalFileName: job.file.name || '',
+        confirmTerms: true, confirmText: $('confirmText').textContent
+      });
+      $('doneId').textContent = done.id;
+      renderRecent(done.recent);
+      up = null;
+      show($('formCard'), false);
+      show($('doneCard'), true);
+      window.scrollTo(0, 0);
+      call('signIn', code).then(function (r) { renderAssignments(r.assignments); renderEarnings(r.earnings); }).catch(function () {});
+    } catch (e) {
+      $('sendErr').textContent = 'Something went wrong: ' + e.message;
+      show($('sendErr'), true);
+    } finally {
+      sending = false;
+      $('sendBtn').disabled = false;
+      updateSendBtn();
+    }
+  };
+
+  $('anotherBtn').onclick = function () {
+    ['asins', 'titleIdea', 'notes', 'thumb'].forEach(function (id) { $(id).value = ''; });
+    upcs = []; resolved = {}; up = null;
+    $('confirm').checked = false;
+    renderChips();
+    show($('productMsg'), false);
+    show($('uploadBox'), false);
+    ['n1', 'n2'].forEach(function (n) { $(n).classList.remove('done'); });
+    show($('doneCard'), false);
+    show($('formCard'), true);
+    updateSendBtn();
+  };
+
+  // ---------- account ----------
+  var STATUS = {
+    'new': ['Received', 'wait'], ready: ['Approved', 'ok'], uploading: ['Approved', 'ok'],
+    draft: ['On Amazon', 'ok'], uploaded: ['On Amazon', 'ok'], error: ['Received', 'wait'], rejected: ['Needs changes', 'err']
+  };
+
+  function renderRecent(list) {
+    if (!list || !list.length) { $('recent').innerHTML = '<span class="hint">Nothing yet.</span>'; return; }
+    $('recent').innerHTML = '<table>' + list.map(function (r) {
+      var st = STATUS[r.status] || ['Received', 'wait'];
+      return '<tr><td><strong>' + esc(r.id) + '</strong><br><span class="hint">' + esc(r.date) + '</span></td>' +
+        '<td>' + esc(r.title || r.asins) + (r.note ? '<br><span class="hint">Note: ' + esc(r.note) + '</span>' : '') + '</td>' +
+        '<td class="st ' + st[1] + '">' + st[0] + '</td></tr>';
+    }).join('') + '</table>';
+  }
+
+  function renderAssignments(list) {
+    show($('assignCard'), list && list.length);
+    $('assignList').innerHTML = (list || []).map(function (a) {
+      return '<div class="assign"><div><strong>' + esc(a.product || a.asin) + '</strong><small>' + esc(a.asin) + (a.notes ? ' · ' + esc(a.notes) : '') + '</small></div>' +
+        '<button data-asin="' + esc(a.asin) + '">Use</button></div>';
+    }).join('');
+  }
+  $('assignList').addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-asin]');
+    if (!b) return;
+    if (parseAsins($('asins').value).indexOf(b.dataset.asin) < 0) $('asins').value = ($('asins').value ? $('asins').value + '\n' : '') + b.dataset.asin;
+    onProductsChanged();
+    $('formCard').scrollIntoView({ behavior: 'smooth' });
+  });
+
+  function renderEarnings(e) {
+    $('rateLine').textContent = 'You earn ' + money(e.rate) + ' for each approved video.';
+    $('eApproved').textContent = e.approvedYear;
+    $('eEarned').textContent = money(e.earnedYear);
+    $('ePaid').textContent = money(e.paidYear);
+    $('eOwed').textContent = money(e.owed);
+    show($('w9Ask'), !!e.needW9);
+  }
+
+  function signedIn(res) {
+    me = res;
+    terms = res.terms;
+    code = res.code || code;
+    store('ivdCode', code);
+    $('who').textContent = res.name;
+    $('myLink').textContent = res.link || '';
+    show($('homeCard'), !load('ivdHomeDone'));
+    renderAgreement(terms);
+    $('confirmText').textContent = confirmText(terms);
+    show($('agreeCard'), !!res.needsAgreement);
+    show($('formCard'), !res.needsAgreement);
+    renderAssignments(res.assignments);
+    renderEarnings(res.earnings);
+    renderRecent(res.recent);
+    show($('signin'), false);
+    show($('join'), false);
+    show($('app'), true);
+  }
+
+  function doSignIn(c) {
+    code = String(c || $('code').value).trim().toUpperCase();
+    if (!code) return;
+    $('signinBtn').disabled = true;
+    show($('signinErr'), false);
+    call('signIn', code).then(signedIn).catch(function (e) {
+      $('signinErr').textContent = e.message;
+      show($('signinErr'), true);
+      show($('signin'), true);
+    }).then(function () { $('signinBtn').disabled = false; });
+  }
+
+  $('signinBtn').onclick = function () { doSignIn(); };
+  $('code').addEventListener('keydown', function (e) { if (e.key === 'Enter') doSignIn(); });
+  $('showJoin').onclick = function (e) { e.preventDefault(); show($('signin'), false); show($('join'), true); };
+  $('showSignin').onclick = function (e) { e.preventDefault(); show($('join'), false); show($('signin'), true); };
+  $('signout').onclick = function (e) { e.preventDefault(); store('ivdCode', null); location.reload(); };
+  $('copyLink').onclick = async function () {
+    try { await navigator.clipboard.writeText($('myLink').textContent); $('copyLink').textContent = 'Copied'; }
+    catch (e) { $('copyLink').textContent = 'Press and hold the link to copy'; }
+  };
+  $('hideHome').onclick = function () { store('ivdHomeDone', '1'); show($('homeCard'), false); };
+
+  $('joinBtn').onclick = async function () {
+    show($('joinErr'), false);
+    $('joinBtn').disabled = true;
+    try {
+      var r = await call('joinTeam', { name: $('jName').value, email: $('jEmail').value, phone: $('jPhone').value, joinCode: $('jCode').value });
+      if (!r.active) {
+        $('joinErr').className = 'box ok';
+        $('joinErr').innerHTML = 'You are signed up. Your code is <strong>' + esc(r.code) + '</strong>. Save it. You can start sending videos once the team turns your account on.';
+        show($('joinErr'), true);
+        store('ivdCode', r.code);
+        return;
+      }
+      doSignIn(r.code);
+    } catch (e) {
+      $('joinErr').className = 'box err';
+      $('joinErr').textContent = e.message;
+      show($('joinErr'), true);
+    } finally { $('joinBtn').disabled = false; }
+  };
+
+  $('w9Btn').onclick = async function () {
+    var f = $('w9File').files[0];
+    if (!f) { $('w9Msg').textContent = 'Pick your W-9 file first.'; return; }
+    $('w9Btn').disabled = true;
+    $('w9Msg').textContent = 'Uploading...';
+    try {
+      var fileId = await uploadFile(f, 'w9', 'W9', function () {});
+      await call('finishW9', code, fileId);
+      $('w9Msg').textContent = 'Thanks! Your W-9 was received.';
+      $('w9File').value = '';
+      show($('w9Ask'), false);
+    } catch (e) {
+      $('w9Msg').textContent = 'Upload failed: ' + e.message;
+    } finally { $('w9Btn').disabled = false; }
+  };
+
+  window.addEventListener('beforeunload', function (e) { if (sending || (up && !up.fileId && !up.error)) { e.preventDefault(); e.returnValue = ''; } });
+
+  var saved = START_CODE || load('ivdCode');
+  if (saved) { $('code').value = saved; doSignIn(saved); }
+</script>
+</body>
+</html>
