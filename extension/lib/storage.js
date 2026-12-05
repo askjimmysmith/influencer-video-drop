@@ -46,7 +46,7 @@ export async function idbDel(store, key) {
 
 export const DEFAULT_SETTINGS = {
   mode: 'draft',            // 'draft' or 'submit'
-  delaySec: 20,             // pause between uploads in a batch
+  delaySec: 0,              // pause between uploads in a batch (0 = back to back)
   closeTabAfter: true,
   titleMaxLen: 60,           // Amazon's limit
   removeAutoCaption: true,
@@ -65,6 +65,7 @@ export async function getSettings() {
   const s = { ...DEFAULT_SETTINGS, ...(settings || {}) };
   s.titleMaxLen = Math.min(Number(s.titleMaxLen) || 60, 60); // Amazon allows 60 characters
   if (!s.parentModeChosen) s.parentMode = 'both';            // default: always tag the parent too
+  if (!s.delayChosen) s.delaySec = 0;                         // old default was 20 seconds
   return s;
 }
 

@@ -61,15 +61,62 @@ function channel(port, onStep) {
   return { send, result };
 }
 
+// What the Amazon tab is showing right now.
+async function pageState(tabId) {
+  const [r] = await chrome.scripting.executeScript({
+    target: { tabId },
+    func: () => {
+      const text = (document.body && document.body.innerText || '').slice(0, 6000);
+      return {
+        url: location.href,
+        hasForm: !!document.querySelector('input[type="file"]'),
+        human: /validateCaptcha|\/errors\//.test(location.href) ||
+          /captcha|characters you see|not a robot|(are you|you are|you're|i am|i'm) (a )?human|solve (this|the) puzzle|continue shopping/i.test(text)
+      };
+    }
+  });
+  return r.result;
+}
+
+// If Amazon shows an "are you human" check, wait for you to finish it in that tab,
+// then go back to the upload page and keep going. Gives up after 10 minutes.
+async function waitForUploadPage(tab, onStep) {
+  const until = Date.now() + 10 * 60 * 1000;
+  const plainUntil = Date.now() + 30000;
+  let asked = false;
+  while (Date.now() < until) {
+    let st;
+    try { st = await pageState(tab.id); } catch (e) { await sleep(1500); continue; }
+    if (/\/ap\/signin/.test(st.url)) throw new Error('You are not signed in to your Amazon Influencer account in this Chrome profile.');
+    if (st.hasForm && /amazon\.com\/create\/post/.test(st.url)) return;
+    if (st.human && !st.hasForm) {
+      if (!asked) {
+        asked = true;
+        chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+        chrome.tabs.update(tab.id, { active: true }).catch(() => {});
+      }
+      onStep('Amazon wants you to prove you are human. Finish it in the Amazon tab, and the upload will keep going on its own.');
+    } else if (!/amazon\.com\/create\/post/.test(st.url)) {
+      onStep('Going back to the Amazon upload page');
+      await chrome.tabs.update(tab.id, { url: 'https://www.amazon.com/create/post' });
+      await waitTabComplete(tab.id).catch(() => {});
+      await sleep(2000);
+      continue;
+    } else if (!asked && Date.now() > plainUntil) {
+      return; // no check showing; let the form-filler wait for the page itself
+    }
+    await sleep(2000);
+  }
+  throw new Error('Amazon\'s "are you human" check was not finished within 10 minutes.');
+}
+
 export async function uploadToAmazon({ videoFile, thumbBlob, asins, title, settings, onStep = () => {} }) {
   onStep('Opening Amazon');
   const tab = await chrome.tabs.create({ url: 'https://www.amazon.com/create/post', active: true });
   try {
     await waitTabComplete(tab.id);
     await sleep(3000);
-    const t = await chrome.tabs.get(tab.id);
-    if (/\/ap\/signin/.test(t.url || '')) throw new Error('You are not signed in to your Amazon Influencer account in this Chrome profile.');
-    if (!/amazon\.com\/create\/post/.test(t.url || '')) throw new Error('Amazon sent us to a different page: ' + t.url);
+    await waitForUploadPage(tab, onStep);
 
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content/selectors.js', 'content/amazon-uploader.js'] });
     const port = chrome.tabs.connect(tab.id, { name: 'liu-job' });

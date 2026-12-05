@@ -1,4 +1,4 @@
-// Looks up a product's title and brand from its Amazon page (uses your normal Amazon sign-in).
+// Looks up a product's title and brand from its Amazon page (anonymously when it can).
 // Results are cached for 14 days so the same ASIN is only looked up once.
 const CACHE_KEY = 'productCache';
 const MAX_AGE = 14 * 24 * 60 * 60 * 1000;
@@ -9,15 +9,26 @@ async function loadCache() {
   return cache;
 }
 
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+function isBlocked(html) { return /validateCaptcha|captcha|Enter the characters you see/i.test(html) && !/id="productTitle"/.test(html); }
+async function readPage(url, credentials) {
+  const res = await fetch(url, { credentials });
+  if (!res.ok) throw new Error('Amazon returned ' + res.status);
+  return res.text();
+}
+
 export async function getProduct(asin) {
   const c = await loadCache();
   const hit = c[asin];
   if (hit && hit.title && hit.v === 7 && Date.now() - hit.at < MAX_AGE) return hit;
 
   try {
-    const res = await fetch(`https://www.amazon.com/dp/${asin}`, { credentials: 'include' });
-    if (!res.ok) throw new Error('Amazon returned ' + res.status);
-    const html = await res.text();
+    // Look the page up WITHOUT your Amazon sign-in. These background page reads don't look like
+    // a person browsing, and doing them as your account is what can make Amazon ask your account
+    // "are you human" in the middle of an upload. Only if Amazon blocks the anonymous read do we
+    // try once more as you.
+    let html = await readPage(`https://www.amazon.com/dp/${asin}`, 'omit');
+    if (isBlocked(html)) { await pause(2500); html = await readPage(`https://www.amazon.com/dp/${asin}`, 'include'); }
     const doc = new DOMParser().parseFromString(html, 'text/html');
     const title = (doc.querySelector('#productTitle')?.textContent || '').replace(/\s+/g, ' ').trim();
     if (!title) {
@@ -104,7 +115,12 @@ export async function oldParentGuesses(asins) {
 
 export async function getProducts(asins) {
   const out = [];
-  for (const a of asins) out.push(await getProduct(a)); // one at a time, to be gentle with Amazon
+  const c = await loadCache();
+  for (const a of asins) {
+    const cached = c[a] && c[a].v === 7 && c[a].title;
+    out.push(await getProduct(a)); // one at a time, with a short pause, to be gentle with Amazon
+    if (!cached) await pause(800 + Math.random() * 1200);
+  }
   return out;
 }
 
@@ -112,9 +128,9 @@ export async function getProducts(asins) {
 // and take the first real product result. You confirm it in the review screen.
 export async function asinFromUpc(upc) {
   try {
-    const res = await fetch(`https://www.amazon.com/s?k=${encodeURIComponent(upc)}`, { credentials: 'include' });
-    if (!res.ok) return null;
-    const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
+    let html = await readPage(`https://www.amazon.com/s?k=${encodeURIComponent(upc)}`, 'omit');
+    if (isBlocked(html)) { await pause(2500); html = await readPage(`https://www.amazon.com/s?k=${encodeURIComponent(upc)}`, 'include'); }
+    const doc = new DOMParser().parseFromString(html, 'text/html');
     const hit = [...doc.querySelectorAll('[data-component-type="s-search-result"][data-asin]')]
       .find((el) => /^[A-Z0-9]{10}$/.test(el.getAttribute('data-asin')) && !el.querySelector('.puis-sponsored-label-text, .s-sponsored-label-text'));
     return hit ? hit.getAttribute('data-asin') : null;
