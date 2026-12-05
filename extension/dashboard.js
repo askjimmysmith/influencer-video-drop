@@ -101,6 +101,21 @@ async function matchUpcs(job) {
   return true;
 }
 
+// Apply the "parent ASIN" setting once per video, the first time its products are looked up.
+function applyParentMode(job, products) {
+  const mode = state.settings.parentMode;
+  if (job.parentApplied || mode === 'child') return false;
+  let changed = false;
+  for (const p of products) {
+    if (!p.parentAsin || job.asins.includes(p.parentAsin)) continue;
+    if (mode === 'parent') job.asins = job.asins.map((a) => (a === p.asin ? p.parentAsin : a));
+    else job.asins.push(p.parentAsin);
+    changed = true;
+  }
+  job.parentApplied = true;
+  return changed;
+}
+
 async function loadProducts(job, force = false) {
   await matchUpcs(job);
   if (job._products && !force && job._productsKey === job.asins.join(',')) return job._products;
@@ -275,6 +290,15 @@ function renderSettings() {
     </label>
     <label class="check"><input type="checkbox" name="aiAutoFill" ${s.aiAutoFill ? 'checked' : ''}> Use AI when I click "Auto-fill titles and thumbnails"</label>
 
+    <h3>Parent ASINs</h3>
+    <label>When a product has variations (a parent ASIN)
+      <select name="parentMode">
+        <option value="both" ${s.parentMode === 'both' ? 'selected' : ''}>Tag both the product and its parent (default)</option>
+        <option value="child" ${s.parentMode === 'child' ? 'selected' : ''}>Tag only the exact product the filmer picked</option>
+        <option value="parent" ${s.parentMode === 'parent' ? 'selected' : ''}>Tag only the parent</option>
+      </select>
+      <span class="hint">You can also switch this on any single video in the review panel.</span>
+    </label>
     <h3>Thumbnails</h3>
     <label class="check"><input type="checkbox" name="autoThumb" ${s.autoThumb ? 'checked' : ''}> Make a thumbnail from the best video frame when the filmer did not send one</label>
     <label>Default text on thumbnails (optional)
@@ -412,12 +436,20 @@ async function refreshProductsAndIdeas(d) {
   }
   if (!job.asins.length) { box.innerHTML = '<div class="sub" style="color:var(--err)">Add at least one ASIN.</div>'; renderIdeas([]); return; }
   box.innerHTML = '<div class="sub">Looking up products...</div>';
-  const products = await loadProducts(job);
+  let products = await loadProducts(job);
   if (state.drawer !== d) return;
+  if (job.status === 'new' && applyParentMode(job, products)) {
+    $('#dAsins').value = job.asins.join('\n');
+    products = await loadProducts(job, true);
+    if (state.drawer !== d) return;
+  }
   box.innerHTML = products.map((p) => `<div class="product">
       ${p.image ? `<img src="${esc(p.image)}" alt="">` : '<div></div>'}
       <div><a href="https://www.amazon.com/dp/${esc(p.asin)}" target="_blank"><strong>${esc(p.asin)}</strong></a>
-      ${p.title ? `<div class="ptitle">${esc(p.title)}</div>` : `<div class="perr">${esc(p.error || 'Not found')}</div>`}</div>
+      ${p.title ? `<div class="ptitle">${esc(p.title)}</div>` : `<div class="perr">${esc(p.error || 'Not found')}</div>`}
+      ${p.parentAsin ? `<div class="sub">Has variations. Parent ASIN: <a href="https://www.amazon.com/dp/${esc(p.parentAsin)}" target="_blank">${esc(p.parentAsin)}</a>
+        ${job.asins.includes(p.parentAsin) ? ' (tagged)' : ` <button class="btn small" data-action="parent-swap" data-child="${esc(p.asin)}" data-parent="${esc(p.parentAsin)}">Use parent instead</button>
+        <button class="btn small ghost" data-action="parent-add" data-parent="${esc(p.parentAsin)}">Tag both</button>`}</div>` : ''}</div>
     </div>`).join('');
   d.ideas = templateTitles(products.filter((p) => p.title), job.titleIdea, state.settings.titleMaxLen);
   renderIdeas(d.ideas);
@@ -585,6 +617,7 @@ async function autoPrep() {
     renderToolbar();
     try {
       await matchUpcs(job);
+      if (job.asins.length && applyParentMode(job, await loadProducts(job))) await loadProducts(job, true);
       if (job.asins.length && !job.title) {
         const products = (await loadProducts(job)).filter((p) => p.title);
         let ideas = templateTitles(products, job.titleIdea, s.titleMaxLen);
@@ -663,6 +696,17 @@ document.addEventListener('click', async (e) => {
       case 'reopen': await setStatus(job, 'new', { error: '' }); render(); break;
       case 'close-drawer': closeDrawer(); break;
       case 'use-title': $('#dTitle').value = a.dataset.title; updateCounter(); break;
+      case 'parent-swap':
+      case 'parent-add': {
+        const asins = parseAsins($('#dAsins').value);
+        const next = action === 'parent-swap'
+          ? asins.map((x) => (x === a.dataset.child ? a.dataset.parent : x))
+          : [...asins, a.dataset.parent];
+        job.asins = [...new Set(next)];
+        $('#dAsins').value = job.asins.join('\n');
+        refreshProductsAndIdeas(state.drawer);
+        break;
+      }
       case 'ai-titles': {
         a.disabled = true; a.textContent = 'Thinking...';
         try {
@@ -757,6 +801,8 @@ document.addEventListener('submit', async (e) => {
     s.aiModel = String(f.get('aiModel') || '').trim();
     s.overlayDefault = String(f.get('overlayDefault') || '');
     s.overlayPos = f.get('overlayPos');
+    s.parentMode = f.get('parentMode') || 'both';
+    s.parentModeChosen = true;
     await saveSettings(s);
     const link = String(f.get('connLink') || '').trim();
     const current = state.conn ? state.conn.url + '?api=1&key=' + state.conn.key : '';
