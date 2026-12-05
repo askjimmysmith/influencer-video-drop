@@ -1,6 +1,6 @@
 import { getSettings, saveSettings, idbGet, idbSet, idbDel } from './lib/storage.js';
 import { getConnection, saveConnection, ping, listJobs, saveCard, getVideo, forgetVideo, getFilmerThumb, parseAsins } from './lib/inbox.js';
-import { getProducts, asinFromUpc } from './lib/products.js';
+import { getProducts, asinFromUpc, oldParentGuesses } from './lib/products.js';
 import { templateTitles, aiTitles, aiReady } from './lib/titles.js';
 import { FrameGrabber, canvasToJpeg, imageToJpeg, renderCanvas, THUMB_TEMPLATES } from './lib/thumbs.js';
 import { uploadToAmazon } from './lib/uploader.js';
@@ -117,7 +117,7 @@ async function matchUpcs(job) {
 // Apply the "parent ASIN" setting once per video, the first time its products are looked up.
 function applyParentMode(job, products) {
   const mode = state.settings.parentMode;
-  if (Number(job.parentApplied) === 4 || mode === 'child') return false;
+  if (Number(job.parentApplied) === 5 || mode === 'child') return false;
   let changed = false;
   for (const p of products) {
     if (!p.parentAsin || job.asins.includes(p.parentAsin)) continue;
@@ -126,12 +126,17 @@ function applyParentMode(job, products) {
     changed = true;
   }
   // Only mark it done once every product was read, so a failed lookup gets retried later.
-  if (products.every((p) => p.title)) job.parentApplied = 4;
+  if (products.every((p) => p.title)) job.parentApplied = 5;
   return changed;
 }
 
 async function loadProducts(job, force = false) {
   await matchUpcs(job);
+  if (Number(job.parentApplied) === 4) {
+    const bad = await oldParentGuesses(job.asins);
+    if (bad.length) { job.asins = job.asins.filter((a) => !bad.includes(a)); job._asinsChanged = true; }
+    job.parentApplied = 0;
+  }
   if (job._products && !force && job._productsKey === job.asins.join(',')) return job._products;
   job._products = await getProducts(job.asins);
   job._productsKey = job.asins.join(',');
@@ -494,6 +499,7 @@ async function refreshProductsAndIdeas(d) {
   box.innerHTML = '<div class="sub">Looking up products...</div>';
   let products = await loadProducts(job);
   if (state.drawer !== d) return;
+  if (job._asinsChanged) { $('#dAsins').value = job.asins.join('\n'); job._asinsChanged = false; }
   if (job.status === 'new' && applyParentMode(job, products)) {
     $('#dAsins').value = job.asins.join('\n');
     products = await loadProducts(job, true);
