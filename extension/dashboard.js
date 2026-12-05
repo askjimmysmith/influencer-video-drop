@@ -117,7 +117,7 @@ async function matchUpcs(job) {
 // Apply the "parent ASIN" setting once per video, the first time its products are looked up.
 function applyParentMode(job, products) {
   const mode = state.settings.parentMode;
-  if (Number(job.parentApplied) === 5 || mode === 'child') return false;
+  if (Number(job.parentApplied) === 7 || mode === 'child') return false;
   let changed = false;
   for (const p of products) {
     if (!p.parentAsin || job.asins.includes(p.parentAsin)) continue;
@@ -126,13 +126,13 @@ function applyParentMode(job, products) {
     changed = true;
   }
   // Only mark it done once every product was read, so a failed lookup gets retried later.
-  if (products.every((p) => p.title)) job.parentApplied = 5;
+  if (products.every((p) => p.title)) job.parentApplied = 7;
   return changed;
 }
 
 async function loadProducts(job, force = false) {
   await matchUpcs(job);
-  if (Number(job.parentApplied) === 4) {
+  if ([4, 5, 6].includes(Number(job.parentApplied))) {
     const bad = await oldParentGuesses(job.asins);
     if (bad.length) { job.asins = job.asins.filter((a) => !bad.includes(a)); job._asinsChanged = true; }
     job.parentApplied = 0;
@@ -512,7 +512,7 @@ async function refreshProductsAndIdeas(d) {
       ${p.parentAsin ? `<div class="sub">Has variations. Parent ASIN: <a href="https://www.amazon.com/dp/${esc(p.parentAsin)}" target="_blank">${esc(p.parentAsin)}</a>
         ${job.asins.includes(p.parentAsin) ? ' (tagged)' : ` <button class="btn small" data-action="parent-swap" data-child="${esc(p.asin)}" data-parent="${esc(p.parentAsin)}">Use parent instead</button>
         <button class="btn small ghost" data-action="parent-add" data-parent="${esc(p.parentAsin)}">Tag both</button>`}</div>`
-        : p.title ? `<div class="sub">${p.hasVariations ? `Has variations, but the parent ASIN wasn't found on the page. Paste it on its own line above if you know it. <button class="btn small ghost" data-action="copy-clues" data-asin="${esc(p.asin)}">Copy page clues</button>` : 'No variations (no parent ASIN).'}</div>` : ''}</div>
+        : p.title ? `<div class="sub">${p.selfParent ? 'Amazon lists this product as its own parent, so there is no separate parent ASIN to tag.' : p.hasVariations ? `Has variations, but the parent ASIN wasn't found on the page. Paste it on its own line above if you know it. <button class="btn small ghost" data-action="copy-clues" data-asin="${esc(p.asin)}">Copy page clues</button>` : 'No variations (no parent ASIN).'}</div>` : ''}</div>
     </div>`).join('');
   d.ideas = templateTitles(products.filter((p) => p.title), job.titleIdea, state.settings.titleMaxLen);
   renderIdeas(d.ideas);
