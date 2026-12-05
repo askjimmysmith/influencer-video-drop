@@ -289,6 +289,7 @@ function jobRow(job) {
       <button class="btn small" data-action="open" data-id="${esc(job.id)}">Review</button>
       ${canUpload ? `<button class="btn small go" data-action="upload-one" data-id="${esc(job.id)}">Upload now</button>` : ''}
       ${job.status === 'rejected' || job.status === 'draft' || job.status === 'uploaded' ? `<button class="btn small ghost" data-action="reopen" data-id="${esc(job.id)}">Move back to review</button>` : ''}
+      ${!state.running && ['new', 'ready', 'error'].includes(job.status) && job.uploadedAt ? `<button class="btn small ghost" data-action="mark-done" data-id="${esc(job.id)}" title="Already on Amazon? Move it to Done without uploading again.">Move to Done</button>` : ''}
     </div>
   </div>`;
 }
@@ -866,6 +867,11 @@ document.addEventListener('click', async (e) => {
       case 'upload-one': runQueue([job]); break;
       case 'open': openDrawer(job); break;
       case 'reopen': await setStatus(job, 'new', { error: '' }); render(); break;
+      case 'mark-done':
+        await setStatus(job, state.settings.mode === 'submit' ? 'uploaded' : 'draft', { error: '', uploadedAt: job.uploadedAt || new Date().toISOString() });
+        toast(`${job.id} moved to Done. It was not uploaded again.`, 'ok');
+        render();
+        break;
       case 'close-drawer': closeDrawer(); break;
       case 'use-title': $('#dTitle').value = a.dataset.title; updateCounter(); break;
       case 'copy-clues': {
