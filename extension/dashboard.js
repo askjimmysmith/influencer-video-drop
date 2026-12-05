@@ -256,7 +256,8 @@ function renderSettings() {
 
     <h3>Titles</h3>
     <label>Max title length
-      <input type="number" name="titleMaxLen" min="30" max="150" value="${s.titleMaxLen}">
+      <input type="number" name="titleMaxLen" min="30" max="60" value="${s.titleMaxLen}">
+      <span class="hint">Amazon allows up to 60 characters.</span>
     </label>
     <label>AI title helper
       <select name="aiProvider">
@@ -749,7 +750,7 @@ document.addEventListener('submit', async (e) => {
     const f = new FormData(e.target);
     const s = state.settings;
     s.delaySec = Math.max(5, Number(f.get('delaySec')) || 20);
-    s.titleMaxLen = Math.max(30, Number(f.get('titleMaxLen')) || 100);
+    s.titleMaxLen = Math.min(60, Math.max(30, Number(f.get('titleMaxLen')) || 60));
     for (const k of ['closeTabAfter', 'removeAutoCaption', 'allowFirstResult', 'autoThumb', 'aiAutoFill']) s[k] = f.get(k) === 'on';
     s.aiProvider = f.get('aiProvider');
     s.aiKey = String(f.get('aiKey') || '').trim();
