@@ -48,7 +48,7 @@ const COMPARE = [
   (a, b) => `Watch Before You Buy: ${a} vs ${b}`
 ];
 
-export function templateTitles(products, titleIdea, maxLen = 100) {
+export function templateTitles(products, titleIdea, maxLen = 60) {
   const out = [];
   if (titleIdea) out.push(fit(titleIdea, maxLen));
   const list = (products || []).filter(Boolean);

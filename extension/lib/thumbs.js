@@ -85,16 +85,36 @@ function frameScore(video) {
   return grad * 2 + sd + exposure * 0.5;
 }
 
-export function renderCanvas(source, { overlayText = '', overlayPos = 'bottom' } = {}, maxSide = 1280) {
-  const sw = source.videoWidth || source.width || 1280;
-  const sh = source.videoHeight || source.height || 720;
-  const scale = Math.min(1, maxSide / Math.max(sw, sh));
-  const w = Math.round(sw * scale), h = Math.round(sh * scale);
+// Amazon wants thumbnails at least 640px wide. We always make a 1280x720 (16:9) image.
+// Vertical videos get centered, with a blurred, darker copy filling the sides.
+export function renderCanvas(source, { overlayText = '', overlayPos = 'bottom' } = {}) {
+  const W = 1280, H = 720;
+  const sw = source.videoWidth || source.width || W;
+  const sh = source.videoHeight || source.height || H;
   const canvas = document.createElement('canvas');
-  canvas.width = w; canvas.height = h;
+  canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext('2d');
-  ctx.drawImage(source, 0, 0, w, h);
-  drawOverlay(ctx, w, h, String(overlayText || '').trim(), overlayPos);
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, W, H);
+
+  const ratio = sw / sh;
+  if (ratio >= 1.6) {
+    // Already wide: fill the frame (crop the edges a little if needed).
+    const scale = Math.max(W / sw, H / sh);
+    const dw = sw * scale, dh = sh * scale;
+    ctx.drawImage(source, (W - dw) / 2, (H - dh) / 2, dw, dh);
+  } else {
+    // Tall or square: blurred background, then the full frame centered on top.
+    const bg = Math.max(W / sw, H / sh) * 1.1;
+    ctx.save();
+    ctx.filter = 'blur(28px) brightness(0.55)';
+    ctx.drawImage(source, (W - sw * bg) / 2, (H - sh * bg) / 2, sw * bg, sh * bg);
+    ctx.restore();
+    const fg = Math.min(W / sw, H / sh);
+    const dw = sw * fg, dh = sh * fg;
+    ctx.drawImage(source, (W - dw) / 2, (H - dh) / 2, dw, dh);
+  }
+  drawOverlay(ctx, W, H, String(overlayText || '').trim(), overlayPos);
   return canvas;
 }
 

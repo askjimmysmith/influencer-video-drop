@@ -48,7 +48,7 @@ export const DEFAULT_SETTINGS = {
   mode: 'draft',            // 'draft' or 'submit'
   delaySec: 20,             // pause between uploads in a batch
   closeTabAfter: true,
-  titleMaxLen: 100,
+  titleMaxLen: 60,           // Amazon's limit
   removeAutoCaption: true,
   allowFirstResult: true,
   autoThumb: true,
@@ -62,7 +62,9 @@ export const DEFAULT_SETTINGS = {
 
 export async function getSettings() {
   const { settings } = await chrome.storage.local.get('settings');
-  return { ...DEFAULT_SETTINGS, ...(settings || {}) };
+  const s = { ...DEFAULT_SETTINGS, ...(settings || {}) };
+  s.titleMaxLen = Math.min(Number(s.titleMaxLen) || 60, 60); // Amazon allows 60 characters
+  return s;
 }
 
 export async function saveSettings(settings) {
