@@ -12,7 +12,7 @@ async function loadCache() {
 export async function getProduct(asin) {
   const c = await loadCache();
   const hit = c[asin];
-  if (hit && hit.title && hit.v === 5 && Date.now() - hit.at < MAX_AGE) return hit;
+  if (hit && hit.title && hit.v === 7 && Date.now() - hit.at < MAX_AGE) return hit;
 
   try {
     const res = await fetch(`https://www.amazon.com/dp/${asin}`, { credentials: 'include' });
@@ -29,9 +29,10 @@ export async function getProduct(asin) {
       .replace(/^Visit the\s+/i, '').replace(/\s+Store$/i, '').replace(/^Brand:\s*/i, '');
     const image = doc.querySelector('#landingImage')?.getAttribute('src') || '';
     const found = findParent(html, doc, asin);
-    const { hasVariations, clues } = found;
-    const parentAsin = await confirmParent(found.candidates, asin);
-    const rec = { asin, title, brand, image, parentAsin, hasVariations, clues, v: 5, at: Date.now() };
+    const { hasVariations } = found;
+    const parentAsin = await confirmParent(found.candidates);
+    const clues = parentAsin ? null : found.clues;
+    const rec = { asin, title, brand, image, parentAsin, hasVariations, clues, selfParent: found.selfParent, v: 7, at: Date.now() };
     c[asin] = rec;
     await chrome.storage.local.set({ [CACHE_KEY]: c });
     return rec;
@@ -47,70 +48,58 @@ function decode(html) {
     .replace(/\\+"/g, '"');
 }
 
-// Products with variations (colors, sizes) have a parent ASIN in the page data. But product
-// pages also carry data for OTHER products (related and sponsored items), each with its own
-// parent. So this only lists candidates, ranked by how close they sit to this product's own
-// ASIN in the page. confirmParent() then double-checks the winner before it is used.
+// Products with variations (colors, sizes) can have a parent ASIN in the page data. But product
+// pages also carry data for OTHER products (related items, sponsored items, other colors),
+// each with its own parent. So a parent only counts when it sits in the same bit of page data
+// as this product's own ASIN. Anything farther away is ignored, so a related product or a
+// different color never gets tagged by mistake.
 export function findParent(html, doc, asin) {
   const text = decode(html);
   const childAt = [];
   for (const m of text.matchAll(new RegExp(asin, 'g'))) childAt.push(m.index);
-  const near = (i) => childAt.some((c) => Math.abs(c - i) < 600);
+  const near = (i) => childAt.some((c) => Math.abs(c - i) < 300);
   const score = {};
-  const add = (a, i, w) => {
-    if (!a || !/^[A-Z0-9]{10}$/.test(a) || a === asin) return;
-    score[a] = (score[a] || 0) + w + (near(i) ? 100 : 0);
-  };
+  let selfParent = false;
   const strong = [
     /[pP]arent_?[aA][sS][iI][nN]["']?\s*[:=]\s*["']?([A-Z0-9]{10})\b/g,
     /data-parent-asin=["']([A-Z0-9]{10})["']/g,
     /name=["']parentASIN["'][^>]*value=["']([A-Z0-9]{10})["']/gi,
-    /value=["']([A-Z0-9]{10})["'][^>]*name=["']parentASIN["']/gi,
-    /parent[A-Za-z]*%22%3A%22([A-Z0-9]{10})/g
+    /value=["']([A-Z0-9]{10})["'][^>]*name=["']parentASIN["']/gi
   ];
-  for (const re of strong) for (const m of text.matchAll(re)) add(m[1], m.index, 10);
-  // Amazon groups reviews under the parent, so the reviews link is another hint.
-  for (const m of text.matchAll(/\/product-reviews\/([A-Z0-9]{10})/g)) add(m[1], m.index, 5);
-  const candidates = Object.keys(score).sort((a, b) => score[b] - score[a]).slice(0, 4)
-    .map((a) => ({ asin: a, near: score[a] >= 100 }));
+  for (const re of strong) for (const m of text.matchAll(re)) {
+    if (!near(m.index)) continue;
+    if (m[1] === asin) { selfParent = true; continue; }
+    score[m[1]] = (score[m[1]] || 0) + 1;
+  }
+  const candidates = Object.keys(score).sort((x, y) => score[y] - score[x]).map((x) => ({ asin: x, near: true }));
   const hasVariations = !!doc.querySelector(
     '#twister li, #twister option, [id^="variation_"] li, .inline-twister-row, #inline-twister-expander-content, [data-csa-c-content-id*="twister"]')
     || /dimensionToAsinMap|asinVariationValues/.test(text);
-  // Short bits of page code around the word "parent", kept only so the lookup can be fixed.
-  // They stay on your computer unless you click "Copy page clues".
-  const clues = [];
-  if (hasVariations) {
-    for (const m of text.matchAll(/.{0,60}(parent|product-reviews|dimensionToAsinMap).{0,60}/gi)) {
-      clues.push(m[0].replace(/\s+/g, ' '));
-      if (clues.length >= 25) break;
-    }
+  // Short bits of page code, kept only so the lookup can be fixed. They stay on your
+  // computer unless you click "Copy page clues".
+  const clues = { pageLength: html.length, keys: [], asins: [] };
+  const keyRe = /.{0,70}(parentAsin|parent_asin|parentASIN|dimensionToAsinMap|asinVariationValues|landingAsin|product-reviews\/|twister-js-init|twisterData).{0,70}/g;
+  for (const m of text.matchAll(keyRe)) { clues.keys.push(m[0].replace(/\s+/g, ' ')); if (clues.keys.length >= 20) break; }
+  const seen = new Set();
+  for (const m of text.matchAll(/.{0,50}\b(B0[A-Z0-9]{8})\b.{0,50}/g)) {
+    if (m[1] === asin || seen.has(m[1])) continue;
+    seen.add(m[1]);
+    clues.asins.push(m[0].replace(/\s+/g, ' '));
+    if (clues.asins.length >= 40) break;
   }
-  return { candidates: hasVariations ? candidates : [], hasVariations, clues };
+  return { candidates, hasVariations, clues, selfParent: selfParent && !candidates.length };
 }
 
-// A real parent's page lists this product among its variations. Check that before tagging,
-// so a related product's parent never gets tagged by mistake.
-export async function confirmParent(candidates, child) {
-  for (const cand of candidates) {
-    try {
-      const res = await fetch(`https://www.amazon.com/dp/${cand.asin}`, { credentials: 'include' });
-      if (!res.ok) { if (cand.near) return cand.asin; continue; }
-      const text = decode(await res.text());
-      const map = text.search(/dimensionToAsinMap|asinVariationValues|colorToAsin|variationValues/);
-      if (map >= 0 && text.indexOf(child, map) >= 0 && text.indexOf(child, map) - map < 20000) return cand.asin;
-      if (map < 0 && cand.near && text.includes(child)) return cand.asin;
-    } catch (e) {
-      if (cand.near) return cand.asin;
-    }
-  }
-  return '';
+// Only parents found right next to this product's own ASIN make it here, so take the top one.
+export async function confirmParent(candidates) {
+  return candidates.length ? candidates[0].asin : '';
 }
 
 // An earlier version sometimes picked a related product's parent. Return those old guesses
 // (still in the cache) so the dashboard can take them back off a video.
 export async function oldParentGuesses(asins) {
   const c = await loadCache();
-  return asins.map((a) => c[a]).filter((r) => r && r.v === 4 && r.parentAsin).map((r) => r.parentAsin);
+  return asins.map((a) => c[a]).filter((r) => r && [4, 5, 6].includes(r.v) && r.parentAsin).map((r) => r.parentAsin);
 }
 
 export async function getProducts(asins) {
