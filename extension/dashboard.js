@@ -117,7 +117,7 @@ async function matchUpcs(job) {
 // Apply the "parent ASIN" setting once per video, the first time its products are looked up.
 function applyParentMode(job, products) {
   const mode = state.settings.parentMode;
-  if (Number(job.parentApplied) === 3 || mode === 'child') return false;
+  if (Number(job.parentApplied) === 4 || mode === 'child') return false;
   let changed = false;
   for (const p of products) {
     if (!p.parentAsin || job.asins.includes(p.parentAsin)) continue;
@@ -126,7 +126,7 @@ function applyParentMode(job, products) {
     changed = true;
   }
   // Only mark it done once every product was read, so a failed lookup gets retried later.
-  if (products.every((p) => p.title)) job.parentApplied = 3;
+  if (products.every((p) => p.title)) job.parentApplied = 4;
   return changed;
 }
 
@@ -506,7 +506,7 @@ async function refreshProductsAndIdeas(d) {
       ${p.parentAsin ? `<div class="sub">Has variations. Parent ASIN: <a href="https://www.amazon.com/dp/${esc(p.parentAsin)}" target="_blank">${esc(p.parentAsin)}</a>
         ${job.asins.includes(p.parentAsin) ? ' (tagged)' : ` <button class="btn small" data-action="parent-swap" data-child="${esc(p.asin)}" data-parent="${esc(p.parentAsin)}">Use parent instead</button>
         <button class="btn small ghost" data-action="parent-add" data-parent="${esc(p.parentAsin)}">Tag both</button>`}</div>`
-        : p.title ? `<div class="sub">${p.hasVariations ? 'Has variations, but Amazon did not show a parent ASIN. Paste it in the box above if you know it.' : 'No variations (no parent ASIN).'}</div>` : ''}</div>
+        : p.title ? `<div class="sub">${p.hasVariations ? `Has variations, but the parent ASIN wasn't found on the page. Paste it on its own line above if you know it. <button class="btn small ghost" data-action="copy-clues" data-asin="${esc(p.asin)}">Copy page clues</button>` : 'No variations (no parent ASIN).'}</div>` : ''}</div>
     </div>`).join('');
   d.ideas = templateTitles(products.filter((p) => p.title), job.titleIdea, state.settings.titleMaxLen);
   renderIdeas(d.ideas);
@@ -867,6 +867,12 @@ document.addEventListener('click', async (e) => {
       case 'reopen': await setStatus(job, 'new', { error: '' }); render(); break;
       case 'close-drawer': closeDrawer(); break;
       case 'use-title': $('#dTitle').value = a.dataset.title; updateCounter(); break;
+      case 'copy-clues': {
+        const p = (job._products || []).find((x) => x.asin === a.dataset.asin);
+        await navigator.clipboard.writeText(JSON.stringify({ asin: a.dataset.asin, clues: (p && p.clues) || [] }, null, 1));
+        toast('Copied. Paste it to Claude.');
+        break;
+      }
       case 'parent-swap':
       case 'parent-add': {
         const asins = parseAsins($('#dAsins').value);
