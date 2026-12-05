@@ -12,7 +12,7 @@ async function loadCache() {
 export async function getProduct(asin) {
   const c = await loadCache();
   const hit = c[asin];
-  if (hit && hit.title && Date.now() - hit.at < MAX_AGE) return hit;
+  if (hit && hit.title && hit.v === 2 && Date.now() - hit.at < MAX_AGE) return hit;
 
   try {
     const res = await fetch(`https://www.amazon.com/dp/${asin}`, { credentials: 'include' });
@@ -28,7 +28,10 @@ export async function getProduct(asin) {
       .replace(/\s+/g, ' ').trim()
       .replace(/^Visit the\s+/i, '').replace(/\s+Store$/i, '').replace(/^Brand:\s*/i, '');
     const image = doc.querySelector('#landingImage')?.getAttribute('src') || '';
-    const rec = { asin, title, brand, image, at: Date.now() };
+    // Products with variations (colors, sizes) have a parent ASIN in the page data.
+    const pm = html.match(/"parentAsin"\s*:\s*"([A-Z0-9]{10})"/);
+    const parentAsin = pm && pm[1] !== asin ? pm[1] : '';
+    const rec = { asin, title, brand, image, parentAsin, v: 2, at: Date.now() };
     c[asin] = rec;
     await chrome.storage.local.set({ [CACHE_KEY]: c });
     return rec;

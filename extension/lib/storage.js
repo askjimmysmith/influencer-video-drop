@@ -52,6 +52,7 @@ export const DEFAULT_SETTINGS = {
   removeAutoCaption: true,
   allowFirstResult: true,
   autoThumb: true,
+  parentMode: 'both',       // when a product has a parent ASIN: tag the child AND the parent (Jimmy's rule)
   overlayDefault: '',
   overlayPos: 'bottom',
   aiProvider: 'none',       // 'none' | 'xai' | 'anthropic'
@@ -64,6 +65,7 @@ export async function getSettings() {
   const { settings } = await chrome.storage.local.get('settings');
   const s = { ...DEFAULT_SETTINGS, ...(settings || {}) };
   s.titleMaxLen = Math.min(Number(s.titleMaxLen) || 60, 60); // Amazon allows 60 characters
+  if (!s.parentModeChosen) s.parentMode = 'both';            // default: always tag the parent too
   return s;
 }
 
