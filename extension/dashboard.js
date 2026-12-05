@@ -2,7 +2,7 @@ import { getSettings, saveSettings, idbGet, idbSet, idbDel } from './lib/storage
 import { getConnection, saveConnection, ping, listJobs, saveCard, getVideo, forgetVideo, getFilmerThumb, parseAsins } from './lib/inbox.js';
 import { getProducts, asinFromUpc } from './lib/products.js';
 import { templateTitles, aiTitles, aiReady } from './lib/titles.js';
-import { FrameGrabber, canvasToJpeg, imageToJpeg, renderCanvas } from './lib/thumbs.js';
+import { FrameGrabber, canvasToJpeg, imageToJpeg, renderCanvas, THUMB_TEMPLATES } from './lib/thumbs.js';
 import { uploadToAmazon } from './lib/uploader.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -36,8 +36,21 @@ const state = {
   running: false,
   stopAsked: false,
   busy: '',
-  drawer: null
+  drawer: null,
+  filmer: 'all',
+  selected: new Set(),
+  prefetching: false
 };
+
+// ---------- thumbnail look defaults ----------
+function lookByName(name) {
+  return THUMB_TEMPLATES.find((t) => t.name === name) || THUMB_TEMPLATES[0];
+}
+function applyDefaultLook(job) {
+  if (job.overlayText !== undefined) return;
+  const t = lookByName(state.settings.thumbTemplate);
+  job.overlayText = t.overlayText; job.overlayPos = t.overlayPos; job.overlayStyle = t.overlayStyle;
+}
 
 // ---------- helpers ----------
 function toast(msg, kind = '') {
@@ -153,7 +166,10 @@ async function loadJobs() {
 
 async function refresh() {
   await loadJobs();
+  const ids = new Set(state.jobs.map((j) => j.id));
+  for (const id of [...state.selected]) if (!ids.has(id)) state.selected.delete(id);
   render();
+  prefetchVideos();
 }
 
 // ---------- rendering ----------
@@ -195,28 +211,66 @@ function renderTabs() {
   $('#tabs').innerHTML = TABS.map((t) => `<button class="${state.tab === t.key ? 'on' : ''}" data-tab="${t.key}">${t.label}${t.statuses ? `<span class="count">${countFor(t)}</span>` : ''}</button>`).join('');
 }
 
+function filmerName(job) { return job.filmer || (job.source === 'manual' ? 'You' : 'Unknown'); }
+
+function visibleJobs() {
+  const tab = TABS.find((t) => t.key === state.tab);
+  if (!tab || !tab.statuses) return [];
+  return state.jobs.filter((j) => tab.statuses.includes(j.status) && (state.filmer === 'all' || filmerName(j) === state.filmer));
+}
+
+function selectedJobs() {
+  return visibleJobs().filter((j) => state.selected.has(j.id));
+}
+
 function renderToolbar() {
   const tb = $('#toolbar');
   if (state.tab === 'settings') { tb.innerHTML = ''; return; }
   const readyCount = state.jobs.filter((j) => j.status === 'ready').length;
   const newCount = state.jobs.filter((j) => j.status === 'new').length;
   const dis = state.running || state.busy ? 'disabled' : '';
+  const tab = TABS.find((t) => t.key === state.tab);
+  const filmers = [...new Set(state.jobs.filter((j) => tab.statuses.includes(j.status)).map(filmerName))].sort();
+  const sel = selectedJobs().length;
+  const shown = visibleJobs().length;
+  const bulk = state.tab === 'review'
+    ? `<button class="btn primary" data-action="bulk-approve" ${dis || (sel ? '' : 'disabled')}>Approve selected (${sel})</button>
+       <button class="btn go" data-action="bulk-approve-upload" ${dis || (sel ? '' : 'disabled')}>Approve and upload selected (${sel})</button>`
+    : state.tab === 'ready'
+      ? `<button class="btn go" data-action="bulk-upload" ${dis || (sel ? '' : 'disabled')}>Upload selected (${sel})</button>`
+      : '';
   tb.innerHTML = `
-    <button class="btn" data-action="add-manual" ${dis}>Add my own video</button>
-    <button class="btn" data-action="auto-prep" ${dis || (newCount ? '' : 'disabled')} title="Looks up each product, writes a title, and picks the best thumbnail frame for every video waiting for review.">Auto-fill titles and thumbnails (${newCount})</button>
-    <button class="btn go" data-action="upload-all" ${dis || (readyCount ? '' : 'disabled')}>Upload all approved (${readyCount})</button>
-    ${state.busy ? `<span class="sub" style="align-self:center">${esc(state.busy)}</span>` : ''}`;
+    <div class="row wrap" style="width:100%">
+      <label class="row" style="margin:0;font-weight:600">Filmer
+        <select id="filmerFilter" style="width:auto;margin:0 0 0 6px">
+          <option value="all">Everyone</option>
+          ${filmers.map((f) => `<option ${state.filmer === f ? 'selected' : ''}>${esc(f)}</option>`).join('')}
+        </select>
+      </label>
+      ${shown && (state.tab === 'review' || state.tab === 'ready') ? `<button class="btn small" data-action="select-all">${sel === shown ? 'Clear selection' : `Select all shown (${shown})`}</button>` : ''}
+      ${bulk}
+      <span class="grow"></span>
+      <button class="btn" data-action="add-manual" ${dis}>Add my own video</button>
+      <button class="btn" data-action="auto-prep" ${dis || (newCount ? '' : 'disabled')} title="Looks up each product, writes a title, and picks the thumbnail for every video waiting for review.">Auto-fill titles and thumbnails (${newCount})</button>
+      <button class="btn go" data-action="upload-all" ${dis || (readyCount ? '' : 'disabled')}>Upload all approved (${readyCount})</button>
+    </div>
+    ${state.busy ? `<div class="sub" style="width:100%">${esc(state.busy)}</div>` : ''}`;
 }
 
 function jobRow(job) {
   const st = STATUS[job.status] || STATUS.new;
   const n = job.asins?.length || 0;
   const canUpload = !state.running && (n > 0 || job.upcs?.length) && ['new', 'ready', 'error'].includes(job.status);
+  const pickable = state.tab === 'review' || state.tab === 'ready';
   return `<div class="job">
-    <div>
+    <div class="row" style="align-items:flex-start">
+      ${pickable ? `<input type="checkbox" class="pick" data-id="${esc(job.id)}" ${state.selected.has(job.id) ? 'checked' : ''} style="margin-top:3px">` : ''}
+      <div>
       <div class="id">${esc(job.id)}</div>
       <div class="who">${esc(job.filmer || (job.source === 'manual' ? 'You' : 'Unknown'))}</div>
       <span class="badge ${st.cls}">${st.label}</span>
+      ${job.source === 'inbox' && state.prefetched?.has(job.id) ? '<div class="sub">Ready to review</div>' : ''}
+      </div>
     </div>
     <div>
       <div class="title ${job.title ? '' : 'missing'}">${esc(job.title || job.titleIdea || 'No title yet')}</div>
@@ -236,8 +290,7 @@ function jobRow(job) {
 function renderMain() {
   const main = $('#main');
   if (state.tab === 'settings') { renderSettings(); return; }
-  const tab = TABS.find((t) => t.key === state.tab);
-  const list = state.jobs.filter((j) => tab.statuses.includes(j.status));
+  const list = visibleJobs();
   if (!list.length) {
     const msg = {
       review: state.connOk ? 'Nothing waiting. New team videos show up here.' : 'Connect to Google Drive (Settings tab) to see team videos.',
@@ -301,12 +354,9 @@ function renderSettings() {
     </label>
     <h3>Thumbnails</h3>
     <label class="check"><input type="checkbox" name="autoThumb" ${s.autoThumb ? 'checked' : ''}> Make a thumbnail from the best video frame when the filmer did not send one</label>
-    <label>Default text on thumbnails (optional)
-      <input type="text" name="overlayDefault" value="${esc(s.overlayDefault)}" placeholder="Example: WORTH IT?">
-    </label>
-    <label>Default text position
-      <select name="overlayPos">
-        ${['top', 'middle', 'bottom'].map((p) => `<option value="${p}" ${s.overlayPos === p ? 'selected' : ''}>${p}</option>`).join('')}
+    <label>Default thumbnail look (used by Auto-fill and bulk approve)
+      <select name="thumbTemplate">
+        ${THUMB_TEMPLATES.map((t) => `<option ${s.thumbTemplate === t.name ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
       </select>
     </label>
     <div class="row end"><button class="btn primary" type="submit">Save settings</button></div>
@@ -340,8 +390,7 @@ async function openDrawer(job) {
   const d = { job, file, url: file ? URL.createObjectURL(file) : null, grabber: null };
   state.drawer = d;
   if (!job.thumbMode) job.thumbMode = job._thumbId ? 'filmer' : (s.autoThumb ? 'frame' : 'none');
-  if (job.overlayText === undefined) job.overlayText = s.overlayDefault;
-  if (!job.overlayPos) job.overlayPos = s.overlayPos;
+  applyDefaultLook(job);
 
   const el = $('#drawer');
   el.innerHTML = `
@@ -382,11 +431,12 @@ async function openDrawer(job) {
           ${job._thumbId ? `<label><input type="radio" name="dThumbMode" value="filmer" ${job.thumbMode === 'filmer' ? 'checked' : ''}> Filmer's thumbnail</label>` : ''}
           <label><input type="radio" name="dThumbMode" value="none" ${job.thumbMode === 'none' ? 'checked' : ''}> Let Amazon pick</label>
         </div>
-        <div class="row wrap" style="margin:8px 0">
-          <button class="btn small" data-action="use-current-frame" ${d.url ? '' : 'disabled'}>Use the frame showing in the player</button>
-          <button class="btn small" data-action="auto-frame" ${d.url ? '' : 'disabled'}>Pick the best frame for me</button>
-        </div>
-        <label>Text on thumbnail (optional)
+        <div class="sub" style="margin-top:8px">1. Click a frame:</div>
+        <div class="frames" id="dFrames"><span class="sub">${d.url ? 'Finding the best frames...' : ''}</span></div>
+        <button class="btn small" data-action="use-current-frame" ${d.url ? '' : 'disabled'}>Or use the frame showing in the player</button>
+        <div class="sub" style="margin-top:10px">2. Click a look:</div>
+        <div class="looks" id="dLooks"></div>
+        <label style="margin-top:10px">Text on thumbnail (you can edit it)
           <input type="text" id="dOverlay" value="${esc(job.overlayText || '')}" placeholder="WORTH IT?">
         </label>
         <label>Text position
@@ -418,7 +468,12 @@ async function openDrawer(job) {
     d.grabber = new FrameGrabber(file);
     d.grabber.ready.then(async () => {
       if (job.frameTime == null) job.frameTime = await d.grabber.autoPick();
-      if (state.drawer === d) drawPreview();
+      if (state.drawer !== d) return;
+      await drawPreview();
+      const frames = await d.grabber.topFrames(4);
+      if (state.drawer !== d) return;
+      d.frames = frames;
+      renderFramePicker();
     }).catch((e) => { if (state.drawer === d) $('#dThumbNote').textContent = e.message; });
   }
   drawPreview();
@@ -480,7 +535,7 @@ async function drawPreview() {
     cv.width = src.width; cv.height = src.height;
     ctx.drawImage(src, 0, 0);
   };
-  const opts = { overlayText: job.overlayText, overlayPos: job.overlayPos };
+  const opts = { overlayText: job.overlayText, overlayPos: job.overlayPos, overlayStyle: job.overlayStyle };
   try {
     if (job.thumbMode === 'none') {
       cv.width = 640; cv.height = 360; ctx.fillStyle = '#222'; ctx.fillRect(0, 0, 640, 360);
@@ -493,14 +548,55 @@ async function drawPreview() {
       note.textContent = 'Using the image the filmer sent.';
     } else if (d.grabber) {
       await d.grabber.ready;
-      const c = await d.grabber.canvasAt(job.frameTime ?? 0, opts);
+      const base = await d.grabber.canvasAt(job.frameTime ?? 0, {});
       if (state.drawer !== d) return;
-      paint(c);
+      paint(renderCanvas(base, opts));
       note.textContent = `Frame at ${(job.frameTime ?? 0).toFixed(1)} seconds.`;
+      renderLookPicker(base);
     }
   } catch (e) {
     note.textContent = e.message;
   }
+}
+
+function renderFramePicker() {
+  const d = state.drawer;
+  if (!d || !d.frames) return;
+  const box = $('#dFrames');
+  box.innerHTML = '';
+  d.frames.forEach((f) => {
+    const c = f.canvas;
+    c.className = 'pickable' + (Math.abs((d.job.frameTime ?? -1) - f.t) < 0.05 ? ' on' : '');
+    c.title = `${f.t.toFixed(1)} seconds`;
+    c.onclick = () => {
+      d.job.frameTime = f.t;
+      d.job.thumbMode = 'frame';
+      const r = document.querySelector('input[name="dThumbMode"][value="frame"]'); if (r) r.checked = true;
+      renderFramePicker();
+      drawPreview();
+    };
+    box.appendChild(c);
+  });
+}
+
+function renderLookPicker(base) {
+  const d = state.drawer;
+  if (!d) return;
+  const box = $('#dLooks');
+  box.innerHTML = '';
+  THUMB_TEMPLATES.forEach((t) => {
+    const c = renderCanvas(base, t);
+    const on = (d.job.overlayText || '') === t.overlayText && (d.job.overlayStyle || 'yellow') === t.overlayStyle;
+    c.className = 'pickable' + (on ? ' on' : '');
+    c.title = t.name;
+    c.onclick = () => {
+      d.job.overlayText = t.overlayText; d.job.overlayPos = t.overlayPos; d.job.overlayStyle = t.overlayStyle;
+      $('#dOverlay').value = t.overlayText;
+      $('#dOverlayPos').value = t.overlayPos;
+      drawPreview();
+    };
+    box.appendChild(c);
+  });
 }
 
 function collectDrawer() {
@@ -526,7 +622,8 @@ function validateForUpload(job) {
 async function buildThumb(job, file) {
   const s = state.settings;
   const mode = job.thumbMode || (job._thumbId ? 'filmer' : (s.autoThumb ? 'frame' : 'none'));
-  const opts = { overlayText: job.overlayText ?? s.overlayDefault, overlayPos: job.overlayPos || s.overlayPos };
+  applyDefaultLook(job);
+  const opts = { overlayText: job.overlayText, overlayPos: job.overlayPos || 'bottom', overlayStyle: job.overlayStyle || 'yellow' };
   if (mode === 'none') return null;
   if (mode === 'filmer' && job._thumbId) return imageToJpeg(await filmerThumb(job), opts);
   const g = new FrameGrabber(file);
@@ -607,42 +704,87 @@ async function runQueue(jobs) {
   render();
 }
 
-async function autoPrep() {
+async function prepJob(job) {
   const s = state.settings;
+  await matchUpcs(job);
+  if (job.asins.length && applyParentMode(job, await loadProducts(job))) await loadProducts(job, true);
+  if (job.asins.length && !job.title) {
+    const products = (await loadProducts(job)).filter((p) => p.title);
+    let ideas = templateTitles(products, job.titleIdea, s.titleMaxLen);
+    if (s.aiAutoFill && aiReady(s) && products.length) {
+      try { const ai = await aiTitles(products, job, s); if (ai.length) ideas = [...ai, ...ideas]; } catch (e) { console.warn(e); }
+    }
+    if (ideas[0]) job.title = ideas[0];
+  }
+  if (!job.thumbMode) job.thumbMode = job._thumbId ? 'filmer' : (s.autoThumb ? 'frame' : 'none');
+  applyDefaultLook(job);
+  if (job.thumbMode === 'frame' && job.frameTime == null) {
+    const file = await getVideoFile(job);
+    if (file) {
+      const g = new FrameGrabber(file);
+      try { await g.ready; job.frameTime = await g.autoPick(); } catch (e) { job.thumbMode = 'none'; } finally { g.dispose(); }
+    }
+  }
+}
+
+async function autoPrep() {
   const list = state.jobs.filter((j) => j.status === 'new');
   let n = 0;
   for (const job of list) {
     n++;
     state.busy = `Auto-filling ${n} of ${list.length}...`;
     renderToolbar();
-    try {
-      await matchUpcs(job);
-      if (job.asins.length && applyParentMode(job, await loadProducts(job))) await loadProducts(job, true);
-      if (job.asins.length && !job.title) {
-        const products = (await loadProducts(job)).filter((p) => p.title);
-        let ideas = templateTitles(products, job.titleIdea, s.titleMaxLen);
-        if (s.aiAutoFill && aiReady(s) && products.length) {
-          try { const ai = await aiTitles(products, job, s); if (ai.length) ideas = [...ai, ...ideas]; } catch (e) { console.warn(e); }
-        }
-        if (ideas[0]) job.title = ideas[0];
-      }
-      if (!job.thumbMode) job.thumbMode = job._thumbId ? 'filmer' : (s.autoThumb ? 'frame' : 'none');
-      if (job.overlayText === undefined) job.overlayText = s.overlayDefault;
-      if (job.thumbMode === 'frame' && job.frameTime == null) {
-        const file = await getVideoFile(job);
-        if (file) {
-          const g = new FrameGrabber(file);
-          try { await g.ready; job.frameTime = await g.autoPick(); } catch (e) { job.thumbMode = 'none'; } finally { g.dispose(); }
-        }
-      }
-      await saveJob(job);
-    } catch (e) {
-      console.warn('Auto-fill failed for', job.id, e);
-    }
+    try { await prepJob(job); await saveJob(job); }
+    catch (e) { console.warn('Auto-fill failed for', job.id, e); }
   }
   state.busy = '';
   toast(`Auto-filled ${list.length} video${list.length === 1 ? '' : 's'}. Review and approve them when you are ready.`, 'ok');
   render();
+}
+
+async function bulkApprove(andUpload) {
+  const list = selectedJobs();
+  const approved = [], skipped = [];
+  let n = 0;
+  for (const job of list) {
+    n++;
+    state.busy = `Getting ${job.id} ready (${n} of ${list.length})...`;
+    renderToolbar();
+    try {
+      if (job.status !== 'ready') {
+        await prepJob(job);
+        const problem = validateForUpload(job);
+        if (problem) { skipped.push(`${job.id}: ${problem}`); await saveJob(job).catch(() => {}); continue; }
+        await setStatus(job, 'ready', { error: '' });
+      }
+      approved.push(job);
+    } catch (e) {
+      skipped.push(`${job.id}: ${e.message}`);
+    }
+  }
+  state.busy = '';
+  state.selected.clear();
+  render();
+  if (skipped.length) toast(`Skipped ${skipped.length}: ${skipped.join(' | ')}`, 'err');
+  if (andUpload && approved.length) runQueue(approved);
+  else if (approved.length) toast(`Approved ${approved.length}. They are on the Approved tab.`, 'ok');
+}
+
+// Quietly load new team videos in the background so Review opens instantly.
+async function prefetchVideos() {
+  if (state.prefetching || !state.connOk) return;
+  state.prefetching = true;
+  state.prefetched = state.prefetched || new Set();
+  try {
+    for (const job of state.jobs.filter((j) => j.source === 'inbox' && ['new', 'ready', 'error'].includes(j.status))) {
+      if (state.running) break;
+      if (state.prefetched.has(job.id)) continue;
+      try { await getVideo(state.conn, job); state.prefetched.add(job.id); renderMain(); }
+      catch (e) { console.warn('Prefetch failed for', job.id, e); }
+    }
+  } finally {
+    state.prefetching = false;
+  }
 }
 
 async function addManual() {
@@ -664,7 +806,14 @@ async function addManual() {
 // ---------- events ----------
 document.addEventListener('click', async (e) => {
   const tabBtn = e.target.closest('[data-tab]');
-  if (tabBtn) { state.tab = tabBtn.dataset.tab; render(); return; }
+  if (tabBtn) { state.tab = tabBtn.dataset.tab; state.selected.clear(); render(); return; }
+
+  const pick = e.target.closest('input.pick');
+  if (pick) {
+    pick.checked ? state.selected.add(pick.dataset.id) : state.selected.delete(pick.dataset.id);
+    renderToolbar();
+    return;
+  }
 
   const modeBtn = e.target.closest('#modeToggle button');
   if (modeBtn) {
@@ -686,6 +835,26 @@ document.addEventListener('click', async (e) => {
       case 'refresh': await connect(); await refresh(); toast(state.connOk ? 'Checked Google Drive.' : 'Could not reach Google Drive.', state.connOk ? '' : 'err'); break;
       case 'add-manual': $('#manualDialog').showModal(); break;
       case 'auto-prep': await autoPrep(); break;
+      case 'select-all': {
+        const shown = visibleJobs();
+        if (selectedJobs().length === shown.length) state.selected.clear();
+        else shown.forEach((j) => state.selected.add(j.id));
+        render();
+        break;
+      }
+      case 'bulk-approve': await bulkApprove(false); break;
+      case 'bulk-approve-upload': {
+        const n = selectedJobs().length;
+        if (confirm(`Fill in any missing titles and thumbnails, approve, and upload ${n} video${n > 1 ? 's' : ''} in ${state.settings.mode === 'submit' ? 'SUBMIT' : 'draft'} mode? Keep this tab open while it runs.`)) await bulkApprove(true);
+        break;
+      }
+      case 'bulk-upload': {
+        const list = selectedJobs().filter((j) => j.status === 'ready');
+        state.selected.clear();
+        if (list.length && confirm(`Upload ${list.length} video${list.length > 1 ? 's' : ''} in ${state.settings.mode === 'submit' ? 'SUBMIT' : 'draft'} mode?`)) runQueue(list);
+        else render();
+        break;
+      }
       case 'upload-all': {
         const list = state.jobs.filter((j) => j.status === 'ready');
         if (confirm(`Upload ${list.length} approved video${list.length > 1 ? 's' : ''} in ${state.settings.mode === 'submit' ? 'SUBMIT' : 'draft'} mode? Keep this tab open while it runs.`)) runQueue(list);
@@ -722,6 +891,7 @@ document.addEventListener('click', async (e) => {
         job.frameTime = v.currentTime;
         document.querySelector('input[name="dThumbMode"][value="frame"]').checked = true;
         job.thumbMode = 'frame';
+        renderFramePicker();
         drawPreview();
         break;
       }
@@ -750,6 +920,7 @@ document.addEventListener('click', async (e) => {
         collectDrawer();
         if (!job.reviewerNote) { toast('Add a short note so the filmer knows what to fix.', 'err'); $('#dNote').focus(); break; }
         await setStatus(job, 'rejected');
+        if (job.source === 'inbox') forgetVideo(job);
         closeDrawer();
         render();
         break;
@@ -777,6 +948,7 @@ document.addEventListener('input', (e) => {
 });
 
 document.addEventListener('change', (e) => {
+  if (e.target.id === 'filmerFilter') { state.filmer = e.target.value; state.selected.clear(); render(); return; }
   if (!state.drawer) return;
   const job = state.drawer.job;
   if (e.target.name === 'dThumbMode') { job.thumbMode = e.target.value; drawPreview(); }
@@ -799,8 +971,7 @@ document.addEventListener('submit', async (e) => {
     s.aiProvider = f.get('aiProvider');
     s.aiKey = String(f.get('aiKey') || '').trim();
     s.aiModel = String(f.get('aiModel') || '').trim();
-    s.overlayDefault = String(f.get('overlayDefault') || '');
-    s.overlayPos = f.get('overlayPos');
+    s.thumbTemplate = f.get('thumbTemplate') || THUMB_TEMPLATES[0].name;
     s.parentMode = f.get('parentMode') || 'both';
     s.parentModeChosen = true;
     await saveSettings(s);
@@ -830,4 +1001,6 @@ window.addEventListener('beforeunload', (e) => { if (state.running) { e.preventD
   await connect();
   await loadJobs();
   render();
+  prefetchVideos();
+  setInterval(() => { if (!state.running && !state.busy && !state.drawer) refresh(); }, 5 * 60 * 1000); // check for new videos every 5 minutes
 })();

@@ -114,3 +114,10 @@ dialog::backdrop { background: rgba(15, 23, 32, .4); }
 .toast { position: fixed; right: 24px; bottom: 24px; background: #16202c; color: #fff; padding: 10px 16px; border-radius: 8px; z-index: 40; max-width: 420px; }
 .toast.err { background: var(--err); }
 .toast.ok { background: var(--ok); }
+
+.frames, .looks { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 6px 0; }
+.looks { grid-template-columns: repeat(3, 1fr); }
+canvas.pickable { width: 100%; height: auto; border-radius: 6px; cursor: pointer; border: 3px solid transparent; background: #111; }
+canvas.pickable:hover { border-color: #9cb6d6; }
+canvas.pickable.on { border-color: var(--brand); }
+input.pick { width: 18px; height: 18px; cursor: pointer; }
