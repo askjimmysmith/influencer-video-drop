@@ -321,8 +321,8 @@ function renderSettings() {
     </label>
     <h3>Uploading</h3>
     <label>Seconds to wait between uploads in a batch
-      <input type="number" name="delaySec" min="5" max="600" value="${s.delaySec}">
-      <span class="hint">A human pace keeps things looking normal to Amazon. 20 to 60 seconds is a good range.</span>
+      <input type="number" name="delaySec" min="0" max="600" value="${s.delaySec}">
+      <span class="hint">0 uploads them back to back, the way Multiseller Pro does. If Amazon ever asks you to prove you're human, the upload waits for you to finish it and then keeps going.</span>
     </label>
     <label class="check"><input type="checkbox" name="closeTabAfter" ${s.closeTabAfter ? 'checked' : ''}> Close the Amazon tab after a successful upload</label>
     <label class="check"><input type="checkbox" name="removeAutoCaption" ${s.removeAutoCaption ? 'checked' : ''}> Remove Amazon's auto-generated caption before setting our title</label>
@@ -473,10 +473,11 @@ async function openDrawer(job) {
   if (file) {
     d.grabber = new FrameGrabber(file);
     d.grabber.ready.then(async () => {
-      if (job.frameTime == null) job.frameTime = await d.grabber.autoPick();
+      if (job.frameTime == null) job.frameTime = 0; // default: the very first frame
       if (state.drawer !== d) return;
       await drawPreview();
-      const frames = await d.grabber.topFrames(4);
+      let frames = await d.grabber.topFrames(4);
+      if (!frames.some((f) => f.t < 0.05)) frames = [{ t: 0, canvas: await d.grabber.canvasAt(0, {}) }, ...frames.slice(0, 3)];
       if (state.drawer !== d) return;
       d.frames = frames;
       renderFramePicker();
@@ -637,7 +638,7 @@ async function buildThumb(job, file) {
   const g = new FrameGrabber(file);
   try {
     await g.ready;
-    const t = job.frameTime ?? (await g.autoPick());
+    const t = job.frameTime ?? 0;
     return await canvasToJpeg(await g.canvasAt(t, opts));
   } finally {
     g.dispose();
@@ -701,7 +702,7 @@ async function runQueue(jobs) {
       await setStatus(jobs[i], 'error', { error: e.message }).catch(() => {});
       log(`${jobs[i].id}: FAILED: ${e.message}`);
     }
-    if (i < jobs.length - 1 && !state.stopAsked) {
+    if (i < jobs.length - 1 && !state.stopAsked && state.settings.delaySec > 0) {
       log(`Waiting ${state.settings.delaySec} seconds before the next one`);
       await sleep(state.settings.delaySec * 1000);
     }
@@ -726,13 +727,7 @@ async function prepJob(job) {
   }
   if (!job.thumbMode) job.thumbMode = job._thumbId ? 'filmer' : (s.autoThumb ? 'frame' : 'none');
   applyDefaultLook(job);
-  if (job.thumbMode === 'frame' && job.frameTime == null) {
-    const file = await getVideoFile(job);
-    if (file) {
-      const g = new FrameGrabber(file);
-      try { await g.ready; job.frameTime = await g.autoPick(); } catch (e) { job.thumbMode = 'none'; } finally { g.dispose(); }
-    }
-  }
+  if (job.thumbMode === 'frame' && job.frameTime == null) job.frameTime = 0; // default: the very first frame
 }
 
 async function autoPrep() {
@@ -979,7 +974,8 @@ document.addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
     const s = state.settings;
-    s.delaySec = Math.max(5, Number(f.get('delaySec')) || 20);
+    s.delaySec = Math.max(0, Number(f.get('delaySec')) || 0);
+    s.delayChosen = true;
     s.titleMaxLen = Math.min(60, Math.max(30, Number(f.get('titleMaxLen')) || 60));
     for (const k of ['closeTabAfter', 'removeAutoCaption', 'allowFirstResult', 'autoThumb', 'aiAutoFill']) s[k] = f.get(k) === 'on';
     s.aiProvider = f.get('aiProvider');
