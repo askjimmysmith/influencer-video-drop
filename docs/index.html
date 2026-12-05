@@ -390,9 +390,62 @@
     return kind === 'video' ? 'video/mp4' : 'image/jpeg';
   }
 
-  async function uploadFile(file, kind, id, onProgress, job) {
-    var start = await call('startUpload', code, id, kind, file.name || ('video.' + (kind === 'video' ? 'mp4' : 'jpg')), guessType(file, kind), file.size);
-    var size = start.chunkSize, offset = 0, fails = 0;
+  // Fast path: send the file straight to Google Drive in 32 MB pieces.
+  // If the phone or Google blocks that, fall back to sending pieces through the server.
+  var DIRECT_CHUNK = 32 * 1024 * 1024;
+  function putChunk(url, blob, start, total, onBytes, job) {
+    return new Promise(function (resolve, reject) {
+      var x = new XMLHttpRequest();
+      if (job) job.xhr = x;
+      x.open('PUT', url);
+      x.setRequestHeader('Content-Range', 'bytes ' + start + '-' + (start + blob.size - 1) + '/' + total);
+      x.upload.onprogress = function (e) { onBytes(start + e.loaded); };
+      x.onload = function () {
+        if (x.status === 308) {
+          var r = x.getResponseHeader('Range');
+          resolve({ done: false, next: r ? Number(r.split('-')[1]) + 1 : start + blob.size });
+        } else if (x.status === 200 || x.status === 201) {
+          var id = null;
+          try { id = JSON.parse(x.responseText).id; } catch (e) {}
+          resolve({ done: true, fileId: id });
+        } else reject(new Error('direct upload ' + x.status));
+      };
+      x.onerror = function () { reject(new Error('direct upload blocked')); };
+      x.onabort = function () { reject(new Error('cancelled')); };
+      x.send(blob);
+    });
+  }
+
+  async function uploadDirect(file, start, onProgress, job) {
+    var offset = 0, fails = 0;
+    while (true) {
+      if (job && job.cancelled) throw new Error('cancelled');
+      try {
+        var r = await putChunk(start.url, file.slice(offset, Math.min(offset + DIRECT_CHUNK, file.size)), offset, file.size,
+          function (bytes) { onProgress(Math.min(1, bytes / file.size)); }, job);
+        if (r.done) {
+          if (r.fileId) return r.fileId;
+          var st = await call('uploadStatus', start.token);
+          if (st && st.done) return st.fileId;
+          throw new Error('finish check failed');
+        }
+        offset = r.next; fails = 0;
+        onProgress(offset / file.size);
+      } catch (e) {
+        if (job && job.cancelled) throw e;
+        if (offset === 0 && fails === 0 && /blocked/.test(e.message)) throw e; // never worked: use the server route
+        fails++;
+        if (fails > 4) throw e;
+        await wait(1500 * fails);
+        var s2 = await call('uploadStatus', start.token).catch(function () { return null; });
+        if (s2 && s2.done) return s2.fileId;
+        if (s2) offset = s2.next;
+      }
+    }
+  }
+
+  async function uploadRelay(file, start, onProgress, job, fromOffset) {
+    var size = start.chunkSize, offset = fromOffset || 0, fails = 0;
     while (true) {
       if (job && job.cancelled) throw new Error('cancelled');
       try {
@@ -413,14 +466,29 @@
     }
   }
 
+  async function uploadFile(file, kind, id, onProgress, job) {
+    var start = await call('startUpload', code, id, kind, file.name || ('video.' + (kind === 'video' ? 'mp4' : 'jpg')), guessType(file, kind), file.size, location.origin);
+    if (start.url) {
+      try { return await uploadDirect(file, start, onProgress, job); }
+      catch (e) {
+        if (job && job.cancelled) throw e;
+        var st = await call('uploadStatus', start.token).catch(function () { return null; });
+        if (st && st.done) return st.fileId;
+        return uploadRelay(file, start, onProgress, job, st ? st.next : 0);
+      }
+    }
+    return uploadRelay(file, start, onProgress, job, 0);
+  }
+
   function startVideo(file) {
-    if (up) up.cancelled = true;
-    var job = { file: file, id: null, fileId: null, error: null, cancelled: false, progress: 0 };
+    if (up) { up.cancelled = true; try { up.xhr && up.xhr.abort(); } catch (e) {} }
+    var job = { file: file, id: null, fileId: null, error: null, cancelled: false, progress: 0, startedAt: Date.now() };
     up = job;
     show($('uploadBox'), true);
     show($('retryBtn'), false);
     $('n2').classList.remove('done');
-    $('videoInfo').textContent = 'Video: ' + (file.size / 1048576).toFixed(0) + ' MB';
+    var mb = file.size / 1048576;
+    $('videoInfo').textContent = 'Video: ' + mb.toFixed(0) + ' MB' + (mb > 250 ? '. Tip: set your camera to 1080p at 30 fps so videos upload about 3 to 4 times faster.' : '');
     $('barFill').style.width = '0';
     $('uploadText').textContent = 'Starting upload...';
     job.promise = (async function () {
@@ -429,7 +497,9 @@
         job.progress = p;
         if (up !== job) return;
         $('barFill').style.width = Math.round(p * 100) + '%';
-        $('uploadText').textContent = 'Uploading ' + Math.round(p * 100) + '%. Keep this page open. Wi-Fi is fastest.';
+        var secs = (Date.now() - job.startedAt) / 1000;
+        var left = p > 0.03 ? Math.round(secs / p - secs) : null;
+        $('uploadText').textContent = 'Uploading ' + Math.round(p * 100) + '%' + (left != null ? ' (about ' + (left > 90 ? Math.round(left / 60) + ' min' : left + ' sec') + ' left)' : '') + '. Keep this page open.';
         updateSendBtn();
       }, job);
       return job.fileId;
