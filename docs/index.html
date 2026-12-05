@@ -137,7 +137,7 @@
     <!-- New video -->
     <div class="card" id="formCard">
       <div class="step"><div class="num" id="n1">1</div><h2 style="margin:0">Tag the product</h2></div>
-      <span class="hint">In the Amazon app, tap Share on the product and copy the link. Paste it here. Or scan the barcode on the box.</span>
+      <span class="hint">Best way: in the Amazon app, open the product (or find it in Your Orders), tap Share, then Copy link, and paste it here. You can also scan the UPC barcode on the box. The X00 warehouse sticker won't work.</span>
       <textarea id="asins" rows="2" placeholder="Paste the Amazon link here"></textarea>
       <div class="row2">
         <button class="secondary" id="pasteBtn" type="button">Paste link</button>
@@ -329,7 +329,8 @@
       value = String(value).trim();
       if (/^B0[A-Z0-9]{8}$/i.test(value)) { $('asins').value = ($('asins').value ? $('asins').value + '\n' : '') + value.toUpperCase(); }
       else if (/^\d{8,14}$/.test(value)) { if (upcs.indexOf(value) < 0) upcs.push(value); }
-      else throw new Error('That looks like a store label, not the product barcode. Scan the UPC barcode on the box.');
+      else if (/^X0[A-Z0-9]{8}$/i.test(value)) throw new Error('That is an Amazon warehouse sticker (it starts with X00), and it can\'t be matched to a product. Use the Amazon link instead: in the Amazon app go to Your Orders, tap this item, tap Share, then Copy link, and tap "Paste link" here.');
+      else throw new Error('That barcode can\'t be matched to a product. Scan the UPC barcode on the box, or paste the Amazon link.');
       show($('productMsg'), false);
       onProductsChanged();
     } catch (e) {
