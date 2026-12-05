@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Influencer Video Drop Uploader</title>
+  <link rel="icon" href="icons/icon48.png">
+  <link rel="stylesheet" href="dashboard.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <img src="icons/icon48.png" alt="">
+      <div>
+        <h1>Influencer Video Drop Uploader</h1>
+        <p class="sub">Team videos in, Amazon storefront out.</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <div class="mode" id="modeToggle" title="Draft is the safe choice while you test. Submit sends videos straight to Amazon review.">
+        <button data-mode="draft">Save as draft</button>
+        <button data-mode="submit">Submit to Amazon</button>
+      </div>
+    </div>
+  </header>
+
+  <section class="folderbar" id="folderBar"></section>
+
+  <nav class="tabs" id="tabs"></nav>
+
+  <section class="toolbar" id="toolbar"></section>
+
+  <main id="main"></main>
+
+  <section class="runlog hidden" id="runLog">
+    <div class="runlog-head">
+      <strong id="runTitle">Uploading</strong>
+      <button class="btn small ghost" id="stopBtn">Stop after this video</button>
+    </div>
+    <ol id="runLines"></ol>
+  </section>
+
+  <aside class="drawer hidden" id="drawer"></aside>
+  <div class="scrim hidden" id="scrim"></div>
+
+  <dialog id="manualDialog">
+    <form method="dialog" id="manualForm">
+      <h2>Add one of your own videos</h2>
+      <label>Video file
+        <input type="file" id="manualVideo" accept="video/*" required>
+      </label>
+      <label>ASINs or Amazon links (one per line)
+        <textarea id="manualAsins" rows="3" placeholder="B0ABC12345&#10;https://www.amazon.com/dp/B0XYZ98765"></textarea>
+      </label>
+      <label>Title idea (optional)
+        <input type="text" id="manualTitle" maxlength="100">
+      </label>
+      <div class="row end">
+        <button class="btn ghost" value="cancel" formnovalidate>Cancel</button>
+        <button class="btn primary" value="add" id="manualAdd">Add to queue</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module" src="dashboard.js"></script>
+</body>
+</html>
