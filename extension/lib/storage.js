@@ -1,0 +1,70 @@
+// Settings live in chrome.storage. Big things (folder access, manual video files) live in IndexedDB.
+const DB_NAME = 'liu-db';
+const DB_VERSION = 1;
+
+function openDb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
+      if (!db.objectStoreNames.contains('files')) db.createObjectStore('files');
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function idbGet(store, key) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const req = db.transaction(store).objectStore(store).get(key);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function idbSet(store, key, value) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const t = db.transaction(store, 'readwrite');
+    t.objectStore(store).put(value, key);
+    t.oncomplete = () => resolve();
+    t.onerror = () => reject(t.error);
+  });
+}
+
+export async function idbDel(store, key) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const t = db.transaction(store, 'readwrite');
+    t.objectStore(store).delete(key);
+    t.oncomplete = () => resolve();
+    t.onerror = () => reject(t.error);
+  });
+}
+
+export const DEFAULT_SETTINGS = {
+  mode: 'draft',            // 'draft' or 'submit'
+  delaySec: 20,             // pause between uploads in a batch
+  closeTabAfter: true,
+  titleMaxLen: 100,
+  removeAutoCaption: true,
+  allowFirstResult: true,
+  autoThumb: true,
+  overlayDefault: '',
+  overlayPos: 'bottom',
+  aiProvider: 'none',       // 'none' | 'xai' | 'anthropic'
+  aiKey: '',
+  aiModel: '',
+  aiAutoFill: false
+};
+
+export async function getSettings() {
+  const { settings } = await chrome.storage.local.get('settings');
+  return { ...DEFAULT_SETTINGS, ...(settings || {}) };
+}
+
+export async function saveSettings(settings) {
+  await chrome.storage.local.set({ settings });
+}
