@@ -399,7 +399,11 @@
       if (job) job.xhr = x;
       x.open('PUT', url);
       x.setRequestHeader('Content-Range', 'bytes ' + start + '-' + (start + blob.size - 1) + '/' + total);
-      x.upload.onprogress = function (e) { onBytes(start + e.loaded); };
+      var stall = null;
+      function arm() { clearTimeout(stall); stall = setTimeout(function () { x.stalled = true; x.abort(); }, 30000); }
+      arm();
+      x.upload.onprogress = function (e) { arm(); onBytes(start + e.loaded); };
+      x.onloadend = function () { clearTimeout(stall); };
       x.onload = function () {
         if (x.status === 308) {
           var r = x.getResponseHeader('Range');
@@ -411,7 +415,7 @@
         } else reject(new Error('direct upload ' + x.status));
       };
       x.onerror = function () { reject(new Error('direct upload blocked')); };
-      x.onabort = function () { reject(new Error('cancelled')); };
+      x.onabort = function () { reject(new Error(x.stalled ? 'direct upload blocked (stalled)' : 'cancelled')); };
       x.send(blob);
     });
   }
@@ -421,7 +425,8 @@
     while (true) {
       if (job && job.cancelled) throw new Error('cancelled');
       try {
-        var r = await putChunk(start.url, file.slice(offset, Math.min(offset + DIRECT_CHUNK, file.size)), offset, file.size,
+        var piece = offset === 0 ? 8 * 1024 * 1024 : DIRECT_CHUNK; // small first piece so progress shows fast
+        var r = await putChunk(start.url, file.slice(offset, Math.min(offset + piece, file.size)), offset, file.size,
           function (bytes) { onProgress(Math.min(1, bytes / file.size)); }, job);
         if (r.done) {
           if (r.fileId) return r.fileId;
@@ -467,16 +472,20 @@
   }
 
   async function uploadFile(file, kind, id, onProgress, job) {
+    if (job) job.stage = 'Connecting to Google Drive';
     var start = await call('startUpload', code, id, kind, file.name || ('video.' + (kind === 'video' ? 'mp4' : 'jpg')), guessType(file, kind), file.size, location.origin);
     if (start.url) {
+      if (job) { job.stage = 'Sending'; job.route = 'fast route'; }
       try { return await uploadDirect(file, start, onProgress, job); }
       catch (e) {
         if (job && job.cancelled) throw e;
         var st = await call('uploadStatus', start.token).catch(function () { return null; });
         if (st && st.done) return st.fileId;
+        if (job) { job.route = 'backup route'; job.why = e.message; }
         return uploadRelay(file, start, onProgress, job, st ? st.next : 0);
       }
     }
+    if (job) { job.stage = 'Sending'; job.route = 'backup route'; }
     return uploadRelay(file, start, onProgress, job, 0);
   }
 
@@ -488,9 +497,16 @@
     show($('retryBtn'), false);
     $('n2').classList.remove('done');
     var mb = file.size / 1048576;
-    $('videoInfo').textContent = 'Video: ' + mb.toFixed(0) + ' MB' + (mb > 250 ? '. Tip: set your camera to 1080p at 30 fps so videos upload about 3 to 4 times faster.' : '');
+    $('videoInfo').textContent = 'Video: ' + mb.toFixed(0) + ' MB (page v6)' + (mb > 250 ? '. Tip: set your camera to 1080p at 30 fps so videos upload about 3 to 4 times faster.' : '');
     $('barFill').style.width = '0';
-    $('uploadText').textContent = 'Starting upload...';
+    job.stage = 'Getting ready';
+    $('uploadText').textContent = 'Getting ready...';
+    // Until the first bytes report in, show which step it is on and a running clock.
+    job.ticker = setInterval(function () {
+      if (up !== job || job.progress > 0 || job.fileId || job.error || job.cancelled) { clearInterval(job.ticker); return; }
+      var secs = Math.round((Date.now() - job.startedAt) / 1000);
+      $('uploadText').textContent = job.stage + (job.route ? ' (' + job.route + ')' : '') + '... ' + secs + ' sec';
+    }, 1000);
     job.promise = (async function () {
       if (!job.id) job.id = (await call('beginSubmission', code)).id;
       job.fileId = await uploadFile(file, 'video', job.id, function (p) {
@@ -499,7 +515,7 @@
         $('barFill').style.width = Math.round(p * 100) + '%';
         var secs = (Date.now() - job.startedAt) / 1000;
         var left = p > 0.03 ? Math.round(secs / p - secs) : null;
-        $('uploadText').textContent = 'Uploading ' + Math.round(p * 100) + '%' + (left != null ? ' (about ' + (left > 90 ? Math.round(left / 60) + ' min' : left + ' sec') + ' left)' : '') + '. Keep this page open.';
+        $('uploadText').textContent = 'Uploading ' + Math.round(p * 100) + '%' + (left != null ? ', about ' + (left > 90 ? Math.round(left / 60) + ' min' : left + ' sec') + ' left' : '') + ' (' + (job.route || '') + '). Keep this page open.';
         updateSendBtn();
       }, job);
       return job.fileId;
@@ -507,7 +523,7 @@
     job.promise.then(function () {
       if (up !== job) return;
       $('barFill').style.width = '100%';
-      $('uploadText').textContent = 'Video uploaded.';
+      $('uploadText').textContent = 'Video uploaded in ' + Math.round((Date.now() - job.startedAt) / 1000) + ' sec (' + (job.route || '') + ').';
       $('n2').classList.add('done');
       updateSendBtn();
     }).catch(function (e) {
