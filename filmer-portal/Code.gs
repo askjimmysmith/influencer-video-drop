@@ -13,7 +13,9 @@
  */
 
 const PROPS = PropertiesService.getScriptProperties();
-const CHUNK_SIZE = 8 * 1024 * 1024; // must be a multiple of 256 KB
+const CHUNK_SIZE = 8 * 1024 * 1024;          // extension download pieces (multiple of 256 KB)
+const UPLOAD_CHUNK = 16 * 1024 * 1024;       // phone upload pieces through the server (multiple of 256 KB)
+const DIRECT_ORIGINS = ['https://askjimmysmith.github.io']; // pages allowed to upload straight to Drive
 const TAB = {
   subs: 'Submissions', team: 'Team', assign: 'Assignments', store: 'On Storefront',
   dash: 'Creator Dashboard', pay: 'Payments', settings: 'Settings', agree: 'Agreements'
@@ -303,7 +305,7 @@ function apiChunk_(p) {
 }
 
 const EDITABLE = ['asins', 'status', 'title', 'thumbMode', 'frameTime', 'overlayText', 'overlayPos',
-  'reviewerNote', 'error', 'warnings', 'uploadedAt', 'updatedAt', 'upcMatched'];
+  'reviewerNote', 'error', 'warnings', 'uploadedAt', 'updatedAt', 'upcMatched', 'parentApplied', 'overlayStyle'];
 
 /** The extension saves review changes and upload results here. Filmer and rights info can't be changed. */
 function apiSave_(card) {
@@ -608,7 +610,7 @@ function cleanAsins_(list) {
   return out;
 }
 
-function startUpload(code, id, kind, fileName, mimeType, size) {
+function startUpload(code, id, kind, fileName, mimeType, size, origin) {
   const member = requireMember_(code);
   if (kind !== 'w9' && !/^LIV-\d{4,}$/.test(id)) throw new Error('Bad submission ID.');
   if (kind === 'w9' && size > 20 * 1024 * 1024) throw new Error('That file is too big for a W-9. Use a PDF or a photo.');
@@ -618,23 +620,28 @@ function startUpload(code, id, kind, fileName, mimeType, size) {
   const parent = kind === 'w9' ? PROPS.getProperty('W9_FOLDER_ID') : PROPS.getProperty('FOLDER_ID');
   mimeType = mimeType || (kind === 'video' ? 'video/mp4' : 'image/jpeg');
 
+  const direct = DIRECT_ORIGINS.indexOf(String(origin || '')) >= 0;
+  const headers = {
+    Authorization: 'Bearer ' + ScriptApp.getOAuthToken(),
+    'X-Upload-Content-Type': mimeType,
+    'X-Upload-Content-Length': String(size)
+  };
+  // With the page's Origin on the request, Google lets that page send the file straight to Drive
+  // (much faster). The upload link only works for this one file.
+  if (direct) headers.Origin = origin;
   const res = UrlFetchApp.fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true', {
     method: 'post',
     contentType: 'application/json; charset=UTF-8',
     payload: JSON.stringify({ name: name, parents: [parent], mimeType: mimeType }),
-    headers: {
-      Authorization: 'Bearer ' + ScriptApp.getOAuthToken(),
-      'X-Upload-Content-Type': mimeType,
-      'X-Upload-Content-Length': String(size)
-    },
+    headers: headers,
     muteHttpExceptions: true
   });
   if (res.getResponseCode() !== 200) throw new Error('Google Drive would not start the upload: ' + res.getContentText().slice(0, 200));
-  const headers = res.getAllHeaders();
-  const location = headers.Location || headers.location;
+  const rh = res.getAllHeaders();
+  const location = rh.Location || rh.location;
   const token = Utilities.getUuid();
   CacheService.getScriptCache().put('up_' + token, JSON.stringify({ loc: location, mime: mimeType, size: size, name: name }), 21600);
-  return { token: token, name: name, chunkSize: CHUNK_SIZE };
+  return { token: token, name: name, chunkSize: UPLOAD_CHUNK, url: direct ? location : '' };
 }
 
 function upInfo_(token) {
