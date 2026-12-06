@@ -130,6 +130,11 @@
     let target = wrapper ? (wrapper.querySelector(S.productCheckbox) || wrapper.querySelector('input[type="checkbox"]') || wrapper) : null;
 
     if (!target) {
+      if ((job.optionalAsins || []).includes(asin)) {
+        warnings.push('Parent ASIN ' + asin + " didn't show up in Amazon's tag search, so it was skipped. The video is tagged to the product itself.");
+        await retry(() => clickEl(S.backButton, 3000), 2, 500).catch(() => {});
+        return 'skipped';
+      }
       if (!job.allowFirstResult) throw new Error(asin + ' was not found in Amazon search');
       target = q(S.productCheckbox) || q(S.productListItem);
       if (!target) throw new Error('No search results for ' + asin);
