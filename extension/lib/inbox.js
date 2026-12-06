@@ -73,8 +73,14 @@ export async function ping(conn) {
   return api(conn, { action: 'ping' });
 }
 
+// ASINs that already have a video on your storefront: { ASIN: 'video title' }. Filled by listJobs.
+let storefront = {};
+export function getStorefront() { return storefront; }
+
 export async function listJobs(conn) {
-  const { jobs } = await api(conn, { action: 'list' });
+  const res = await api(conn, { action: 'list' });
+  const jobs = res.jobs;
+  storefront = res.storefront || storefront;
   return (jobs || []).map((j) => ({
     ...j,
     asins: Array.isArray(j.asins) ? j.asins.map((a) => String(a).toUpperCase()) : parseAsins(j.asins),
