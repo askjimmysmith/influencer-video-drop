@@ -1,5 +1,5 @@
 import { getSettings, saveSettings, idbGet, idbSet, idbDel } from './lib/storage.js';
-import { getConnection, saveConnection, ping, listJobs, saveCard, getVideo, forgetVideo, getFilmerThumb, parseAsins } from './lib/inbox.js';
+import { getConnection, saveConnection, ping, listJobs, getStorefront, saveCard, getVideo, forgetVideo, getFilmerThumb, parseAsins } from './lib/inbox.js';
 import { getProducts, asinFromUpc, oldParentGuesses } from './lib/products.js';
 import { templateTitles, aiTitles, aiReady } from './lib/titles.js';
 import { FrameGrabber, canvasToJpeg, imageToJpeg, renderCanvas, THUMB_TEMPLATES } from './lib/thumbs.js';
@@ -153,11 +153,18 @@ async function connect() {
   catch (e) { state.connError = e.message; }
 }
 
+// Which of these ASINs already have a video on the storefront (or were just uploaded here).
+function onStorefront(asins) {
+  const sf = state.storefront || {};
+  return (asins || []).filter((a) => sf[a] !== undefined).map((a) => ({ asin: a, title: sf[a] }));
+}
+
 async function loadJobs() {
   const jobs = [];
   if (state.conn && state.connOk) {
     try {
       jobs.push(...(await listJobs(state.conn)));
+      state.storefront = { ...getStorefront(), ...(state.uploadedHere || {}) };
     } catch (e) {
       toast('Could not load team videos: ' + e.message, 'err');
     }
@@ -283,6 +290,7 @@ function jobRow(job) {
       <div class="meta">${n ? `${n} product${n > 1 ? 's' : ''}: ${esc(job.asins.join(', '))}` : job.upcs?.length ? `Barcode ${esc(job.upcs.join(', '))} (matched to Amazon when you review)` : '<span style="color:var(--err)">No ASINs yet</span>'} · ${esc(fmtDate(job.submittedAt))}${job.uploadedAt ? ` · uploaded ${esc(fmtDate(job.uploadedAt))}` : ''}</div>
       ${job.error ? `<div class="err">${esc(job.error)}</div>` : ''}
       ${job.warnings?.length ? `<div class="warn">${esc(job.warnings.join(' '))}</div>` : ''}
+      ${!['draft', 'uploaded'].includes(job.status) && onStorefront(job.asins).length ? `<div class="warn">Already on your storefront: ${onStorefront(job.asins).map((x) => esc(x.asin) + (x.title ? ' ("' + esc(x.title) + '")' : '')).join(', ')}</div>` : ''}
       ${job.status === 'rejected' && job.reviewerNote ? `<div class="meta">Note: ${esc(job.reviewerNote)}</div>` : ''}
     </div>
     <div class="actions">
@@ -511,6 +519,7 @@ async function refreshProductsAndIdeas(d) {
       ${p.image ? `<img src="${esc(p.image)}" alt="">` : '<div></div>'}
       <div><a href="https://www.amazon.com/dp/${esc(p.asin)}" target="_blank"><strong>${esc(p.asin)}</strong></a>
       ${p.title ? `<div class="ptitle">${esc(p.title)}</div>` : `<div class="perr">${esc(p.error || 'Not found')}</div>`}
+      ${job.status !== 'draft' && job.status !== 'uploaded' && (state.storefront || {})[p.asin] !== undefined ? `<div class="sub" style="color:var(--err)">Already on your storefront${state.storefront[p.asin] ? ': "' + esc(state.storefront[p.asin]) + '"' : ''}</div>` : ''}
       ${p.parentAsin ? `<div class="sub">Has variations. Parent ASIN: <a href="https://www.amazon.com/dp/${esc(p.parentAsin)}" target="_blank">${esc(p.parentAsin)}</a>
         ${job.asins.includes(p.parentAsin) ? ' (tagged)' : ` <button class="btn small" data-action="parent-swap" data-child="${esc(p.asin)}" data-parent="${esc(p.parentAsin)}">Use parent instead</button>
         <button class="btn small ghost" data-action="parent-add" data-parent="${esc(p.parentAsin)}">Tag both</button>`}</div>`
@@ -674,6 +683,8 @@ async function uploadJob(job) {
   });
   if (res.ok) {
     await setStatus(job, s.mode === 'submit' ? 'uploaded' : 'draft', { uploadedAt: new Date().toISOString(), warnings: res.warnings, error: '' });
+    state.uploadedHere = state.uploadedHere || {};
+    for (const a of job.asins) state.uploadedHere[a] = (job.title || '') + ' (' + job.id + ')';
     if (job.source === 'inbox') forgetVideo(job);
     log(`${job.id}: done${res.warnings.length ? ' (with notes)' : ''}`);
   } else {
@@ -822,8 +833,8 @@ document.addEventListener('click', async (e) => {
   const modeBtn = e.target.closest('#modeToggle button');
   if (modeBtn) {
     const mode = modeBtn.dataset.mode;
-    if (mode === 'submit' && state.settings.mode !== 'submit' && !confirm('Submit mode sends videos straight to Amazon for review. Use Draft mode until you have watched a few uploads work. Switch to Submit?')) return;
     state.settings.mode = mode;
+    state.settings.modeChosen = true;
     await saveSettings(state.settings);
     renderMode();
     return;
