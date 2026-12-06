@@ -69,7 +69,7 @@ async function pageState(tabId) {
       const text = (document.body && document.body.innerText || '').slice(0, 6000);
       return {
         url: location.href,
-        hasForm: !!document.querySelector('input[type="file"]'),
+        hasForm: !window.__liuOldPage && !!document.querySelector('input[type="file"]'),
         human: /validateCaptcha|\/errors\//.test(location.href) ||
           /captcha|characters you see|not a robot|(are you|you are|you're|i am|i'm) (a )?human|solve (this|the) puzzle|continue shopping/i.test(text)
       };
@@ -110,9 +110,35 @@ async function waitForUploadPage(tab, onStep) {
   throw new Error('Amazon\'s "are you human" check was not finished within 10 minutes.');
 }
 
-export async function uploadToAmazon({ videoFile, thumbBlob, asins, title, autoTitle = false, maxLen = 60, settings, onStep = () => {} }) {
+// Wait (up to 20 seconds) for Amazon to finish the submit: the page leaves the upload form.
+async function waitForSubmitToFinish(tabId) {
+  const until = Date.now() + 20000;
+  while (Date.now() < until) {
+    await sleep(1000);
+    try {
+      const [r] = await chrome.scripting.executeScript({ target: { tabId }, func: () => ({
+        url: location.href,
+        form: !!document.querySelector('[data-testid="ocpSubmit"]')
+      }) });
+      if (!/\/create\/post/.test(r.result.url) || !r.result.form) return;
+    } catch (e) { return; } // page is navigating, which also means it's done
+  }
+}
+
+// One Amazon tab is reused for a whole batch, the way a person would: finish a post, then go back
+// to "Create post" in the same tab, instead of opening a brand-new tab for every video.
+export async function uploadToAmazon({ videoFile, thumbBlob, asins, title, autoTitle = false, maxLen = 60, settings, reuseTabId = null, closeWhenDone = true, onStep = () => {} }) {
   onStep('Opening Amazon');
-  const tab = await chrome.tabs.create({ url: 'https://www.amazon.com/create/post', active: true });
+  let tab = null;
+  if (reuseTabId) {
+    try {
+      // Mark the old page so we never mistake it for the fresh Create post page.
+      await chrome.scripting.executeScript({ target: { tabId: reuseTabId }, func: () => { window.__liuOldPage = true; } }).catch(() => {});
+      tab = await chrome.tabs.update(reuseTabId, { url: 'https://www.amazon.com/create/post', active: true });
+      onStep('Going back to Create post in the same Amazon tab');
+    } catch (e) { tab = null; }
+  }
+  if (!tab) tab = await chrome.tabs.create({ url: 'https://www.amazon.com/create/post', active: true });
   try {
     await waitTabComplete(tab.id);
     await sleep(3000);
@@ -148,7 +174,11 @@ export async function uploadToAmazon({ videoFile, thumbBlob, asins, title, autoT
       sleep(JOB_TIMEOUT).then(() => ({ ok: false, reason: 'The upload took longer than 12 minutes and was stopped.' }))
     ]);
     try { port.disconnect(); } catch (e) {}
-    if (res.ok && settings.closeTabAfter) setTimeout(() => chrome.tabs.remove(tab.id).catch(() => {}), 6000);
+    if (res.ok) {
+      onStep('Letting Amazon finish saving');
+      await waitForSubmitToFinish(tab.id);
+      if (closeWhenDone && settings.closeTabAfter) setTimeout(() => chrome.tabs.remove(tab.id).catch(() => {}), 6000);
+    }
     return { ok: !!res.ok, reason: res.reason || '', warnings: res.warnings || [], title: res.title || '', tabId: tab.id };
   } catch (e) {
     return { ok: false, reason: String(e.message || e), warnings: [], tabId: tab.id };
