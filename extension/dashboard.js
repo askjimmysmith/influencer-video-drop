@@ -1,7 +1,7 @@
 import { getSettings, saveSettings, idbGet, idbSet, idbDel } from './lib/storage.js';
 import { api, getConnection, saveConnection, ping, listJobs, getStorefront, saveCard, getVideo, forgetVideo, getFilmerThumb, parseAsins } from './lib/inbox.js';
 import { getProducts, asinFromUpc, oldParentGuesses, setLookup, seedProducts } from './lib/products.js';
-import { templateTitles, aiTitles, aiReady } from './lib/titles.js';
+import { templateTitles, aiTitles, aiReady, cleanTitle } from './lib/titles.js';
 import { FrameGrabber, canvasToJpeg, imageToJpeg, renderCanvas, THUMB_TEMPLATES } from './lib/thumbs.js';
 import { uploadToAmazon } from './lib/uploader.js';
 
@@ -424,9 +424,9 @@ function renderSettings() {
       <span class="hint">${state.connOk ? 'Connected.' : 'Paste the private link from your Influencer Video Drop setup. It starts with https://script.google.com.'}</span>
     </label>
     <h3>Uploading</h3>
-    <label>Seconds between uploads in a batch (30 or more)
-      <input type="number" name="delaySec" min="30" max="600" value="${s.delaySec}">
-      <span class="hint">Single uploads go through fine, but uploading one right after another makes Amazon ask if you're human. Spacing them out fixes that. Each wait is randomly a little shorter or longer than this. 75 is a good starting point. If Amazon still asks, raise it. 0 is fine. If Amazon ever asks you to prove you're human, the upload waits for you to finish it and then keeps going.</span>
+    <label>Seconds between uploads in a batch
+      <input type="number" name="delaySec" min="0" max="600" value="${s.delaySec}">
+      <span class="hint">0 = back to back (each upload still waits for Amazon to finish saving first). If you set a number, each wait is randomly a little shorter or longer. 0 is fine. If Amazon ever asks you to prove you're human, the upload waits for you to finish it and then keeps going.</span>
     </label>
     <label class="check"><input type="checkbox" name="closeTabAfter" ${s.closeTabAfter ? 'checked' : ''}> Close the Amazon tab after a successful upload</label>
     <label class="check"><input type="checkbox" name="removeAutoCaption" ${s.removeAutoCaption ? 'checked' : ''}> Remove Amazon's auto-generated caption before setting our title</label>
@@ -718,7 +718,7 @@ function collectDrawer() {
   const d = state.drawer;
   const job = d.job;
   job.asins = parseAsins($('#dAsins').value);
-  job.title = $('#dTitle').value.trim();
+  job.title = cleanTitle($('#dTitle').value);
   job.overlayText = $('#dOverlay').value;
   job.overlayPos = $('#dOverlayPos').value;
   job.thumbMode = document.querySelector('input[name="dThumbMode"]:checked')?.value || 'none';
@@ -769,6 +769,7 @@ async function uploadJob(job, { reuseTabId = null, last = true } = {}) {
     job.title = (job.titleIdea ? ideas[0] : pickVaried(ideas.slice(0, 8), 'title')) || '';
     if (!job.title) job.autoTitle = true;
   }
+  if (!job._products) await loadProducts(job).catch(() => {}); // names help match Amazon's tag search
   let thumb = null;
   try { thumb = await buildThumb(job, file); }
   catch (e) { log(`${job.id}: thumbnail skipped (${e.message})`); }
@@ -776,10 +777,11 @@ async function uploadJob(job, { reuseTabId = null, last = true } = {}) {
   await setStatus(job, 'uploading', { error: '', warnings: [] });
   render();
   const res = await uploadToAmazon({
-    videoFile: file, thumbBlob: thumb, asins: job.asins, title: job.title, autoTitle: !job.title, maxLen: s.titleMaxLen, settings: s,
+    videoFile: file, thumbBlob: thumb, asins: job.asins, title: cleanTitle(job.title), autoTitle: !job.title, maxLen: s.titleMaxLen, settings: s,
     reuseTabId, closeWhenDone: last,
     // Parent ASINs we added ourselves: if Amazon's tag search can't find one, skip it instead of failing.
     optionalAsins: (job._products || []).map((p) => p.parentAsin).filter((a) => a && job.asins.includes(a)),
+    expectTitles: Object.fromEntries((job._products || []).filter((p) => p.title).map((p) => [p.asin, p.title])),
     onStep: (t) => log(`${job.id}: ${t}`)
   });
   if (res.ok) {
@@ -809,7 +811,8 @@ async function runQueue(jobs) {
   for (let i = 0; i < jobs.length; i++) {
     if (state.stopAsked) { log('Stopped.'); break; }
     try {
-      const r = await uploadJob(jobs[i], { reuseTabId: amazonTab, last: i === jobs.length - 1 });
+      // A fresh Amazon tab for every video, closed after it saves: exactly what Multiseller Pro does.
+      const r = await uploadJob(jobs[i], { reuseTabId: null, last: true });
       if (r && r.tabId) amazonTab = r.tabId;
       r.ok ? ok++ : bad++;
     } catch (e) {
@@ -820,10 +823,10 @@ async function runQueue(jobs) {
     if (i < jobs.length - 1 && !state.stopAsked) {
       // Single uploads always work; back-to-back ones trip Amazon's "are you human" check.
       // So space them out like separate single uploads: the set time, give or take a third, at random.
-      const base = Math.max(30, Number(state.settings.delaySec) || 75);
-      const settle = Math.round(base * (0.67 + Math.random() * 0.66));
+      const base = Number(state.settings.delaySec) || 0;
+      const settle = base ? Math.round(base * (0.67 + Math.random() * 0.66)) : 2 + Math.round(Math.random() * 2);
       for (let left = settle; left > 0 && !state.stopAsked; left -= 15) {
-        log(`Spacing uploads out so Amazon treats each one like a single upload: next one in ${left} seconds`);
+        log(`Next upload in ${left} seconds`);
         await sleep(Math.min(15, left) * 1000);
       }
     }
@@ -1006,6 +1009,12 @@ document.addEventListener('click', async (e) => {
       case 'upload-one': runQueue([job]); break;
       case 'open': openDrawer(job); break;
       case 'reopen': await setStatus(job, 'new', { error: '' }); render(); break;
+      case 'copy-log': {
+        const lines = [...document.querySelectorAll('#runLines li')].map((li) => li.textContent).join('\n');
+        await navigator.clipboard.writeText(lines);
+        toast('Run log copied. Paste it to Claude.', 'ok');
+        break;
+      }
       case 'pay-mark': await markPaid(false); break;
       case 'pay-undo': await markPaid(true); break;
       case 'pay-refresh': state.payroll = null; renderPay(); break;
@@ -1130,7 +1139,7 @@ document.addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
     const s = state.settings;
-    s.delaySec = Math.max(30, Number(f.get('delaySec')) || 75);
+    s.delaySec = Math.max(0, Number(f.get('delaySec')) || 0);
     s.delayChosen = true;
     s.titleMaxLen = Math.min(60, Math.max(30, Number(f.get('titleMaxLen')) || 60));
     for (const k of ['closeTabAfter', 'removeAutoCaption', 'allowFirstResult', 'autoThumb', 'aiAutoFill']) s[k] = f.get(k) === 'on';
