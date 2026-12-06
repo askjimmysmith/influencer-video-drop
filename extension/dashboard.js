@@ -426,7 +426,7 @@ function renderSettings() {
     <h3>Uploading</h3>
     <label>Extra seconds between uploads in a batch
       <input type="number" name="delaySec" min="0" max="600" value="${s.delaySec}">
-      <span class="hint">Extra seconds on top of the short automatic pause (8 to 14 seconds) that lets Amazon finish saving each video before the next one opens. 0 is fine. If Amazon ever asks you to prove you're human, the upload waits for you to finish it and then keeps going.</span>
+      <span class="hint">Extra seconds on top of the short automatic pause (3 to 7 seconds, after Amazon finishes saving) before the next video starts in the same Amazon tab. 0 is fine. If Amazon ever asks you to prove you're human, the upload waits for you to finish it and then keeps going.</span>
     </label>
     <label class="check"><input type="checkbox" name="closeTabAfter" ${s.closeTabAfter ? 'checked' : ''}> Close the Amazon tab after a successful upload</label>
     <label class="check"><input type="checkbox" name="removeAutoCaption" ${s.removeAutoCaption ? 'checked' : ''}> Remove Amazon's auto-generated caption before setting our title</label>
@@ -757,7 +757,7 @@ async function setStatus(job, status, extra = {}) {
   await saveJob(job);
 }
 
-async function uploadJob(job) {
+async function uploadJob(job, { reuseTabId = null, last = true } = {}) {
   const s = state.settings;
   await matchUpcs(job);
   if (!job.asins?.length) throw new Error('No ASINs on this video yet.');
@@ -777,6 +777,7 @@ async function uploadJob(job) {
   render();
   const res = await uploadToAmazon({
     videoFile: file, thumbBlob: thumb, asins: job.asins, title: job.title, autoTitle: !job.title, maxLen: s.titleMaxLen, settings: s,
+    reuseTabId, closeWhenDone: last,
     onStep: (t) => log(`${job.id}: ${t}`)
   });
   if (res.ok) {
@@ -802,11 +803,12 @@ async function runQueue(jobs) {
   $('#runLog').classList.remove('hidden');
   $('#runTitle').textContent = `Uploading ${jobs.length} video${jobs.length > 1 ? 's' : ''} (${state.settings.mode === 'submit' ? 'submit' : 'draft'} mode)`;
   render();
-  let ok = 0, bad = 0;
+  let ok = 0, bad = 0, amazonTab = null;
   for (let i = 0; i < jobs.length; i++) {
     if (state.stopAsked) { log('Stopped.'); break; }
     try {
-      const r = await uploadJob(jobs[i]);
+      const r = await uploadJob(jobs[i], { reuseTabId: amazonTab, last: i === jobs.length - 1 });
+      if (r && r.tabId) amazonTab = r.tabId;
       r.ok ? ok++ : bad++;
     } catch (e) {
       bad++;
@@ -814,9 +816,8 @@ async function runQueue(jobs) {
       log(`${jobs[i].id}: FAILED: ${e.message}`);
     }
     if (i < jobs.length - 1 && !state.stopAsked) {
-      // Let Amazon finish saving and close that tab before opening the next one, like a person would.
-      // Opening a new upload page while the last one is still saving looks automated.
-      const settle = 8 + Math.round(Math.random() * 6) + (Number(state.settings.delaySec) || 0);
+      // A short, human-length pause before going back to Create post in the same tab.
+      const settle = 3 + Math.round(Math.random() * 4) + (Number(state.settings.delaySec) || 0);
       log(`Letting Amazon finish, next upload in ${settle} seconds`);
       await sleep(settle * 1000);
     }
