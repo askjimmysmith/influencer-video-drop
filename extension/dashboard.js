@@ -1,6 +1,6 @@
 import { getSettings, saveSettings, idbGet, idbSet, idbDel } from './lib/storage.js';
-import { getConnection, saveConnection, ping, listJobs, getStorefront, saveCard, getVideo, forgetVideo, getFilmerThumb, parseAsins } from './lib/inbox.js';
-import { getProducts, asinFromUpc, oldParentGuesses } from './lib/products.js';
+import { api, getConnection, saveConnection, ping, listJobs, getStorefront, saveCard, getVideo, forgetVideo, getFilmerThumb, parseAsins } from './lib/inbox.js';
+import { getProducts, asinFromUpc, oldParentGuesses, setLookup, seedProducts } from './lib/products.js';
 import { templateTitles, aiTitles, aiReady } from './lib/titles.js';
 import { FrameGrabber, canvasToJpeg, imageToJpeg, renderCanvas, THUMB_TEMPLATES } from './lib/thumbs.js';
 import { uploadToAmazon } from './lib/uploader.js';
@@ -23,6 +23,7 @@ const TABS = [
   { key: 'ready', label: 'Approved', statuses: ['ready', 'uploading'] },
   { key: 'done', label: 'Done', statuses: ['draft', 'uploaded'] },
   { key: 'rejected', label: 'Rejected', statuses: ['rejected'] },
+  { key: 'pay', label: 'Pay filmers' },
   { key: 'settings', label: 'Settings' }
 ];
 
@@ -46,9 +47,21 @@ const state = {
 function lookByName(name) {
   return THUMB_TEMPLATES.find((t) => t.name === name) || THUMB_TEMPLATES[0];
 }
+// Pick something different from last time, so videos don't all look (or read) the same.
+function pickVaried(list, key) {
+  if (!list.length) return null;
+  state.lastPick = state.lastPick || {};
+  const choices = list.length > 1 ? list.filter((x) => JSON.stringify(x) !== state.lastPick[key]) : list;
+  const pick = choices[Math.floor(Math.random() * choices.length)];
+  state.lastPick[key] = JSON.stringify(pick);
+  return pick;
+}
+
 function applyDefaultLook(job) {
   if (job.overlayText !== undefined) return;
-  const t = lookByName(state.settings.thumbTemplate);
+  const t = state.settings.thumbTemplate === 'Mix it up'
+    ? pickVaried(THUMB_TEMPLATES.filter((x) => x.overlayText), 'look')
+    : lookByName(state.settings.thumbTemplate);
   job.overlayText = t.overlayText; job.overlayPos = t.overlayPos; job.overlayStyle = t.overlayStyle;
 }
 
@@ -151,7 +164,11 @@ async function connect() {
   state.connOk = false;
   state.connError = '';
   if (!state.conn) return;
-  try { await ping(state.conn); state.connOk = true; }
+  try {
+    await ping(state.conn); state.connOk = true;
+    const conn = state.conn;
+    setLookup((asin) => api(conn, { action: 'product', asin }), (upc) => api(conn, { action: 'upc', upc }));
+  }
   catch (e) { state.connError = e.message; }
 }
 
@@ -165,7 +182,11 @@ async function loadJobs() {
   const jobs = [];
   if (state.conn && state.connOk) {
     try {
-      jobs.push(...(await listJobs(state.conn)));
+      const list = await listJobs(state.conn);
+      // Ask the web app to look up product details for any new videos (runs on Google's servers).
+      if (list.some((j) => j.status === 'new' && !j.productsLookedUp)) api(state.conn, { action: 'enrich', max: 6 }).catch(() => {});
+      await seedProducts(list.flatMap((j) => j.products || []));
+      jobs.push(...list);
       state.storefront = { ...getStorefront(), ...(state.uploadedHere || {}) };
     } catch (e) {
       toast('Could not load team videos: ' + e.message, 'err');
@@ -240,7 +261,7 @@ function selectedJobs() {
 
 function renderToolbar() {
   const tb = $('#toolbar');
-  if (state.tab === 'settings') { tb.innerHTML = ''; return; }
+  if (state.tab === 'settings' || state.tab === 'pay') { tb.innerHTML = ''; return; }
   const readyCount = state.jobs.filter((j) => j.status === 'ready').length;
   const newCount = state.jobs.filter((j) => j.status === 'new').length;
   const dis = state.running || state.busy ? 'disabled' : '';
@@ -304,9 +325,81 @@ function jobRow(job) {
   </div>`;
 }
 
+// ---------- paying filmers ----------
+const money2 = (n) => '$' + (Number(n) || 0).toFixed(2);
+
+async function loadPayroll() {
+  if (!state.conn || !state.connOk) { state.payroll = { rows: [], error: 'Connect to your web app on the Settings tab first.' }; return; }
+  try { state.payroll = await api(state.conn, { action: 'payroll' }); }
+  catch (e) { state.payroll = { rows: [], error: e.message }; }
+}
+
+function renderPay() {
+  const main = $('#main');
+  const pr = state.payroll;
+  if (!pr) { main.innerHTML = '<div class="empty">Loading pay...</div>'; loadPayroll().then(() => { if (state.tab === 'pay') renderPay(); }); return; }
+  if (pr.error) { main.innerHTML = `<div class="empty">${esc(pr.error)}</div>`; return; }
+  state.paySel = state.paySel || new Set();
+  const groups = {};
+  for (const r of pr.rows) (groups[r.filmer] = groups[r.filmer] || []).push(r);
+  const names = Object.keys(groups).sort();
+  const totalOwed = pr.rows.filter((r) => !r.paidAt).reduce((a, r) => a + r.pay, 0);
+  const selRows = pr.rows.filter((r) => state.paySel.has(r.id));
+  const selTotal = selRows.reduce((a, r) => a + r.pay, 0);
+  const showPaid = !!state.showPaid;
+  main.innerHTML = `<div class="paybar">
+      <div><strong>Owed to everyone: ${money2(totalOwed)}</strong> <span class="sub">(${pr.rows.filter((r) => !r.paidAt).length} approved videos not paid yet, ${money2(pr.rate)} each)</span></div>
+      <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px">
+        <span><strong>Selected: ${selRows.length} video${selRows.length === 1 ? '' : 's'}, ${money2(selTotal)}</strong></span>
+        <input id="payMethod" placeholder="How you paid (Venmo, PayPal, Zelle, cash...)" value="${esc(state.payMethod || '')}" style="min-width:260px">
+        <button class="btn go" data-action="pay-mark" ${selRows.some((r) => !r.paidAt) ? '' : 'disabled'}>Mark selected paid</button>
+        <button class="btn small ghost" data-action="pay-undo" ${selRows.some((r) => r.paidAt) ? '' : 'disabled'}>Undo paid on selected</button>
+        <label class="check" style="margin-left:auto"><input type="checkbox" id="payShowPaid" ${showPaid ? 'checked' : ''}> Show paid videos</label>
+        <button class="btn small" data-action="pay-refresh">Refresh</button>
+      </div>
+    </div>` + (names.length ? names.map((n) => {
+      const rows = groups[n].filter((r) => showPaid || !r.paidAt);
+      const owed = groups[n].filter((r) => !r.paidAt);
+      const paid = groups[n].filter((r) => r.paidAt);
+      const allSel = owed.length && owed.every((r) => state.paySel.has(r.id));
+      return `<div class="paygroup">
+        <div class="row" style="justify-content:space-between;align-items:center">
+          <div><strong>${esc(n)}</strong> <span class="sub">owed ${money2(owed.reduce((a, r) => a + r.pay, 0))} for ${owed.length} video${owed.length === 1 ? '' : 's'} · paid ${money2(paid.reduce((a, r) => a + r.pay, 0))} so far</span></div>
+          ${owed.length ? `<button class="btn small" data-action="pay-select-filmer" data-filmer="${esc(n)}">${allSel ? 'Clear' : 'Select all owed'} (${money2(owed.reduce((a, r) => a + r.pay, 0))})</button>` : ''}
+        </div>
+        ${rows.length ? `<table class="paytable">${rows.map((r) => `<tr class="${r.paidAt ? 'paid' : ''}">
+          <td><input type="checkbox" class="paypick" data-id="${esc(r.id)}" ${state.paySel.has(r.id) ? 'checked' : ''}></td>
+          <td>${esc(r.id)}</td>
+          <td>${esc(r.title || r.asins)}</td>
+          <td>approved ${esc(fmtDate(r.approvedAt || r.submittedAt))}</td>
+          <td>${money2(r.pay)}</td>
+          <td>${r.paidAt ? `Paid ${esc(fmtDate(r.paidAt))}${r.paidNote ? ' (' + esc(r.paidNote) + ')' : ''}` : '<span style="color:var(--err)">Not paid</span>'}</td>
+        </tr>`).join('')}</table>` : '<div class="sub">All paid up.</div>'}
+      </div>`;
+    }).join('') : '<div class="empty">No approved videos yet. Pay shows up here once you approve team videos.</div>');
+}
+
+async function markPaid(undo) {
+  const ids = [...state.paySel].filter((id) => {
+    const r = state.payroll.rows.find((x) => x.id === id);
+    return r && (undo ? r.paidAt : !r.paidAt);
+  });
+  if (!ids.length) return;
+  const method = ($('#payMethod')?.value || '').trim();
+  state.payMethod = method;
+  try {
+    const res = await api(state.conn, { action: undo ? 'unpay' : 'pay' }, { action: undo ? 'unpay' : 'pay', ids, method });
+    toast((undo ? 'Undid payment on ' : 'Marked paid: ') + res.totals.map((t) => `${t.filmer} ${money2(t.amount)} (${t.videos})`).join(', ') + '. Logged on your Payments tab.', 'ok');
+    state.paySel.clear();
+    await loadPayroll();
+    renderPay();
+  } catch (e) { toast('Could not save: ' + e.message, 'err'); }
+}
+
 function renderMain() {
   const main = $('#main');
   if (state.tab === 'settings') { renderSettings(); return; }
+  if (state.tab === 'pay') { renderPay(); return; }
   const list = visibleJobs();
   if (!list.length) {
     const msg = {
@@ -373,6 +466,7 @@ function renderSettings() {
     <label class="check"><input type="checkbox" name="autoThumb" ${s.autoThumb ? 'checked' : ''}> Make a thumbnail from the best video frame when the filmer did not send one</label>
     <label>Default thumbnail look (used by Auto-fill and bulk approve)
       <select name="thumbTemplate">
+        <option value="Mix it up" ${s.thumbTemplate === 'Mix it up' ? 'selected' : ''}>Mix it up (a different look each video)</option>
         ${THUMB_TEMPLATES.map((t) => `<option ${s.thumbTemplate === t.name ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
       </select>
     </label>
@@ -670,8 +764,9 @@ async function uploadJob(job) {
   const file = await getVideoFile(job, (p) => log(`${job.id}: downloading from Drive ${Math.round(p * 100)}%`));
   if (!file) throw new Error('The video file is missing.');
   if (!job.title) {
-    const products = await loadProducts(job, false, { cacheOnly: true });
-    job.title = templateTitles(products.filter((p) => p.title), job.titleIdea, s.titleMaxLen)[0] || '';
+    const products = await loadProducts(job);
+    const ideas = templateTitles(products.filter((p) => p.title), job.titleIdea, s.titleMaxLen);
+    job.title = (job.titleIdea ? ideas[0] : pickVaried(ideas.slice(0, 8), 'title')) || '';
     if (!job.title) job.autoTitle = true;
   }
   let thumb = null;
@@ -732,20 +827,22 @@ async function runQueue(jobs) {
   render();
 }
 
-// bulk: true means read nothing from Amazon in the background (only what's already looked up).
-// Background reads of Amazon pages are the likely trigger for Amazon's "are you human" check.
+// Product details come from your web app (Google's servers), never from this browser,
+// so bulk prep is safe: nothing here reads Amazon pages as you.
 async function prepJob(job, { bulk = false } = {}) {
   const s = state.settings;
-  const opts = bulk ? { cacheOnly: true } : {};
+  const opts = {};
   await matchUpcs(job);
-  if (job.asins.length && applyParentMode(job, await loadProducts(job, false, opts)) && !bulk) await loadProducts(job, true);
+  if (job.asins.length && applyParentMode(job, await loadProducts(job, false, opts))) await loadProducts(job, true);
   if (job.asins.length && !job.title) {
     const products = (await loadProducts(job, false, opts)).filter((p) => p.title);
     let ideas = templateTitles(products, job.titleIdea, s.titleMaxLen);
     if (s.aiAutoFill && aiReady(s) && products.length) {
       try { const ai = await aiTitles(products, job, s); if (ai.length) ideas = [...ai, ...ideas]; } catch (e) { console.warn(e); }
     }
-    if (ideas[0]) job.title = ideas[0];
+    // The filmer's own idea wins. Otherwise pick a different title style than last time.
+    if (job.titleIdea && ideas[0]) job.title = ideas[0];
+    else if (ideas.length) job.title = pickVaried(ideas.slice(0, 8), 'title');
     else job.autoTitle = true; // filled in on Amazon's page from the tagged product's name
   }
   if (!job.thumbMode) job.thumbMode = job._thumbId ? 'filmer' : (s.autoThumb ? 'frame' : 'none');
@@ -832,7 +929,20 @@ async function addManual() {
 // ---------- events ----------
 document.addEventListener('click', async (e) => {
   const tabBtn = e.target.closest('[data-tab]');
-  if (tabBtn) { state.tab = tabBtn.dataset.tab; state.selected.clear(); render(); return; }
+  if (tabBtn) {
+    state.tab = tabBtn.dataset.tab; state.selected.clear();
+    if (state.tab === 'pay') state.payroll = null; // fresh numbers each time you open it
+    render(); return;
+  }
+
+  const payPick = e.target.closest('input.paypick');
+  if (payPick) {
+    state.payMethod = $('#payMethod')?.value || state.payMethod;
+    payPick.checked ? state.paySel.add(payPick.dataset.id) : state.paySel.delete(payPick.dataset.id);
+    renderPay();
+    return;
+  }
+  if (e.target.id === 'payShowPaid') { state.payMethod = $('#payMethod')?.value || state.payMethod; state.showPaid = e.target.checked; renderPay(); return; }
 
   const pick = e.target.closest('input.pick');
   if (pick) {
@@ -889,6 +999,17 @@ document.addEventListener('click', async (e) => {
       case 'upload-one': runQueue([job]); break;
       case 'open': openDrawer(job); break;
       case 'reopen': await setStatus(job, 'new', { error: '' }); render(); break;
+      case 'pay-mark': await markPaid(false); break;
+      case 'pay-undo': await markPaid(true); break;
+      case 'pay-refresh': state.payroll = null; renderPay(); break;
+      case 'pay-select-filmer': {
+        state.payMethod = $('#payMethod')?.value || state.payMethod;
+        const owed = state.payroll.rows.filter((r) => r.filmer === a.dataset.filmer && !r.paidAt);
+        const all = owed.every((r) => state.paySel.has(r.id));
+        owed.forEach((r) => (all ? state.paySel.delete(r.id) : state.paySel.add(r.id)));
+        renderPay();
+        break;
+      }
       case 'mark-done':
         await setStatus(job, state.settings.mode === 'submit' ? 'uploaded' : 'draft', { error: '', uploadedAt: job.uploadedAt || new Date().toISOString() });
         toast(`${job.id} moved to Done. It was not uploaded again.`, 'ok');
@@ -1009,7 +1130,8 @@ document.addEventListener('submit', async (e) => {
     s.aiProvider = f.get('aiProvider');
     s.aiKey = String(f.get('aiKey') || '').trim();
     s.aiModel = String(f.get('aiModel') || '').trim();
-    s.thumbTemplate = f.get('thumbTemplate') || THUMB_TEMPLATES[0].name;
+    s.thumbTemplate = f.get('thumbTemplate') || 'Mix it up';
+    s.thumbChosen = true;
     s.parentMode = f.get('parentMode') || 'both';
     s.parentModeChosen = true;
     await saveSettings(s);

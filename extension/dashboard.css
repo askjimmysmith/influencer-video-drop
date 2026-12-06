@@ -121,3 +121,10 @@ canvas.pickable { width: 100%; height: auto; border-radius: 6px; cursor: pointer
 canvas.pickable:hover { border-color: #9cb6d6; }
 canvas.pickable.on { border-color: var(--brand); }
 input.pick { width: 18px; height: 18px; cursor: pointer; }
+
+/* Pay filmers tab */
+.paybar { background: var(--card, #fff); border: 1px solid var(--line, #e3e6ea); border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; position: sticky; top: 0; z-index: 2; }
+.paygroup { background: var(--card, #fff); border: 1px solid var(--line, #e3e6ea); border-radius: 10px; padding: 12px 14px; margin-bottom: 10px; }
+.paytable { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }
+.paytable td { padding: 6px 8px; border-top: 1px solid var(--line, #eef0f2); vertical-align: top; }
+.paytable tr.paid td { color: #8a929b; }
