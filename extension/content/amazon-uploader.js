@@ -80,6 +80,14 @@
 
   const names = {};
   // "Is it worth it? <short product name>!" from the name Amazon shows in the tagging panel.
+  const PATTERNS = [
+    (x) => 'Is it worth it? ' + x + '!',
+    (x) => x + ' Honest Review',
+    (x) => 'Watch Before You Buy: ' + x,
+    (x) => 'How to Use the ' + x,
+    (x) => x + ': Does It Really Work?'
+  ];
+  const pattern = PATTERNS[Math.floor(Math.random() * PATTERNS.length)];
   function makeTitle(name, maxLen) {
     let base = String(name || '').split(/,| - | \| |\(|\[/)[0].replace(/\s+/g, ' ').trim();
     let words = base.split(' ').slice(0, 7);
@@ -88,7 +96,7 @@
     while (words.length) {
       while (words.length && small.test(words[words.length - 1])) words.pop();
       if (!words.length) break;
-      t = 'Is it worth it? ' + words.join(' ') + '!';
+      t = pattern(words.join(' '));
       if (t.length <= maxLen) return t;
       words.pop();
     }
