@@ -18,8 +18,13 @@ export function shortName(product, maxWords = 7) {
   return t.replace(/[\s,;:&-]+$/, '');
 }
 
+// Amazon won't take a colon in a video title (? and ! are fine).
+export function cleanTitle(s) {
+  return String(s || '').replace(/\s*:\s*/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
 function fit(s, max) {
-  s = String(s).replace(/\s+/g, ' ').trim();
+  s = cleanTitle(s);
   if (s.length <= max) return s;
   return s.slice(0, max).replace(/\s+\S*$/, '').replace(/[\s,;:–—-]+$/, '');
 }
@@ -28,7 +33,7 @@ function fit(s, max) {
 function build(tpl, products, max) {
   for (let words = 7; words >= 2; words--) {
     const names = products.map((p) => shortName(p, words));
-    const s = tpl(...names);
+    const s = cleanTitle(tpl(...names));
     if (s.length <= max) return s;
   }
   return fit(tpl(...products.map((p) => shortName(p, 2))), max);
@@ -37,17 +42,17 @@ function build(tpl, products, max) {
 const SINGLE = [
   (a) => `Is it worth it? ${a}!`,
   (a) => `${a} Honest Review`,
-  (a) => `Watch Before You Buy: ${a}`,
-  (a) => `${a}: Does It Really Work?`,
+  (a) => `Watch Before You Buy the ${a}`,
+  (a) => `Does the ${a} Really Work?`,
   (a) => `My Honest Take on the ${a}`,
   (a) => `How to Use the ${a}`,
   (a) => `Is the ${a} Worth It?`
 ];
 
 const COMPARE = [
-  (a, b) => `${a} vs ${b}: Which One Wins?`,
-  (a, b) => `${a} vs ${b}: Honest Comparison`,
-  (a, b) => `Watch Before You Buy: ${a} vs ${b}`
+  (a, b) => `${a} vs ${b} Which One Wins?`,
+  (a, b) => `${a} vs ${b} Honest Comparison`,
+  (a, b) => `Watch Before You Buy ${a} vs ${b}`
 ];
 
 export function templateTitles(products, titleIdea, maxLen = 60) {
@@ -83,6 +88,7 @@ export async function aiTitles(products, job, s) {
     '',
     'Rules:',
     `- Every title must be ${s.titleMaxLen} characters or fewer.`,
+    '- Never use a colon (:). Question marks and exclamation points are fine.',
     '- Sound like a real person giving an honest review. Curiosity is good, but it has to be true.',
     '- Use a short, natural product name (brand + what it is), not the full Amazon listing title.',
     '- No emojis, no prices, no discounts, no ALL CAPS words, no other store names, no medical claims, no guaranteed results.',

@@ -68,6 +68,7 @@ async function pageState(tabId) {
     func: () => {
       const text = (document.body && document.body.innerText || '').slice(0, 6000);
       return {
+        title: document.title,
         url: location.href,
         hasForm: !window.__liuOldPage && !!document.querySelector('input[type="file"]'),
         refused: /unable to support your request|sorry, something went wrong|we're sorry/i.test(text),
@@ -94,7 +95,7 @@ async function waitForUploadPage(tab, onStep) {
       // Amazon showed an error page instead of the upload form. Wait a bit and load it once more.
       if (reloads >= 1) throw new Error('Amazon showed "Sorry, we\'re unable to support your request" instead of the upload page.');
       reloads++;
-      onStep('Amazon showed an error page. Waiting 20 seconds, then trying the upload page again');
+      onStep('Amazon showed an error page (page: "' + (st.title || '') + '", ' + st.url.slice(0, 80) + '). Waiting 20 seconds, then trying the upload page again');
       await sleep(20000);
       await chrome.tabs.update(tab.id, { url: 'https://www.amazon.com/create/post' });
       await waitTabComplete(tab.id).catch(() => {});
@@ -107,7 +108,7 @@ async function waitForUploadPage(tab, onStep) {
         chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
         chrome.tabs.update(tab.id, { active: true }).catch(() => {});
       }
-      onStep('Amazon wants you to prove you are human. Finish it in the Amazon tab, and the upload will keep going on its own.');
+      onStep('Amazon wants you to prove you are human (page: "' + (st.title || '') + '", ' + st.url.slice(0, 80) + '). Finish it in the Amazon tab, and the upload will keep going on its own.');
     } else if (!/amazon\.com\/create\/post/.test(st.url)) {
       onStep('Going back to the Amazon upload page');
       await chrome.tabs.update(tab.id, { url: 'https://www.amazon.com/create/post' });
@@ -139,7 +140,7 @@ async function waitForSubmitToFinish(tabId) {
 
 // One Amazon tab is reused for a whole batch, the way a person would: finish a post, then go back
 // to "Create post" in the same tab, instead of opening a brand-new tab for every video.
-export async function uploadToAmazon({ videoFile, thumbBlob, asins, title, autoTitle = false, maxLen = 60, settings, reuseTabId = null, closeWhenDone = true, optionalAsins = [], onStep = () => {} }) {
+export async function uploadToAmazon({ videoFile, thumbBlob, asins, title, autoTitle = false, maxLen = 60, settings, reuseTabId = null, closeWhenDone = true, optionalAsins = [], expectTitles = {}, onStep = () => {} }) {
   onStep('Opening Amazon');
   let tab = null;
   if (reuseTabId) {
@@ -178,7 +179,8 @@ export async function uploadToAmazon({ videoFile, thumbBlob, asins, title, autoT
         mode: settings.mode === 'submit' ? 'submit' : 'draft',
         removeAutoCaption: !!settings.removeAutoCaption,
         allowFirstResult: !!settings.allowFirstResult,
-        optionalAsins
+        optionalAsins,
+        expectTitles
       }
     });
 
