@@ -28,7 +28,9 @@ export async function getProduct(asin) {
     // "are you human" in the middle of an upload. Only if Amazon blocks the anonymous read do we
     // try once more as you.
     let html = await readPage(`https://www.amazon.com/dp/${asin}`, 'omit');
-    if (isBlocked(html)) { await pause(2500); html = await readPage(`https://www.amazon.com/dp/${asin}`, 'include'); }
+    // Never retry as your account: if Amazon blocks the anonymous read, skip it. The product
+    // name is read from Amazon's own tagging panel during the upload instead.
+    if (isBlocked(html)) return { asin, title: '', error: 'Amazon did not show this product right now. The name will be filled in from the upload page.' };
     const doc = new DOMParser().parseFromString(html, 'text/html');
     const title = (doc.querySelector('#productTitle')?.textContent || '').replace(/\s+/g, ' ').trim();
     if (!title) {
@@ -113,9 +115,11 @@ export async function oldParentGuesses(asins) {
   return asins.map((a) => c[a]).filter((r) => r && [4, 5, 6].includes(r.v) && r.parentAsin).map((r) => r.parentAsin);
 }
 
-export async function getProducts(asins) {
+// cacheOnly: use only what was looked up before; read nothing from Amazon (used for bulk uploads).
+export async function getProducts(asins, { cacheOnly = false } = {}) {
   const out = [];
   const c = await loadCache();
+  if (cacheOnly) return asins.map((a) => (c[a] && c[a].v === 7 && c[a].title ? c[a] : { asin: a, title: '' }));
   for (const a of asins) {
     const cached = c[a] && c[a].v === 7 && c[a].title;
     out.push(await getProduct(a)); // one at a time, with a short pause, to be gentle with Amazon
@@ -129,7 +133,7 @@ export async function getProducts(asins) {
 export async function asinFromUpc(upc) {
   try {
     let html = await readPage(`https://www.amazon.com/s?k=${encodeURIComponent(upc)}`, 'omit');
-    if (isBlocked(html)) { await pause(2500); html = await readPage(`https://www.amazon.com/s?k=${encodeURIComponent(upc)}`, 'include'); }
+    if (isBlocked(html)) return null;
     const doc = new DOMParser().parseFromString(html, 'text/html');
     const hit = [...doc.querySelectorAll('[data-component-type="s-search-result"][data-asin]')]
       .find((el) => /^[A-Z0-9]{10}$/.test(el.getAttribute('data-asin')) && !el.querySelector('.puis-sponsored-label-text, .s-sponsored-label-text'));

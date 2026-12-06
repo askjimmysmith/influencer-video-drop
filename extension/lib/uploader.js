@@ -110,7 +110,7 @@ async function waitForUploadPage(tab, onStep) {
   throw new Error('Amazon\'s "are you human" check was not finished within 10 minutes.');
 }
 
-export async function uploadToAmazon({ videoFile, thumbBlob, asins, title, settings, onStep = () => {} }) {
+export async function uploadToAmazon({ videoFile, thumbBlob, asins, title, autoTitle = false, maxLen = 60, settings, onStep = () => {} }) {
   onStep('Opening Amazon');
   const tab = await chrome.tabs.create({ url: 'https://www.amazon.com/create/post', active: true });
   try {
@@ -135,6 +135,8 @@ export async function uploadToAmazon({ videoFile, thumbBlob, asins, title, setti
       job: {
         asins,
         title,
+        autoTitle: !!autoTitle && !title,
+        maxLen,
         mode: settings.mode === 'submit' ? 'submit' : 'draft',
         removeAutoCaption: !!settings.removeAutoCaption,
         allowFirstResult: !!settings.allowFirstResult
@@ -147,7 +149,7 @@ export async function uploadToAmazon({ videoFile, thumbBlob, asins, title, setti
     ]);
     try { port.disconnect(); } catch (e) {}
     if (res.ok && settings.closeTabAfter) setTimeout(() => chrome.tabs.remove(tab.id).catch(() => {}), 6000);
-    return { ok: !!res.ok, reason: res.reason || '', warnings: res.warnings || [], tabId: tab.id };
+    return { ok: !!res.ok, reason: res.reason || '', warnings: res.warnings || [], title: res.title || '', tabId: tab.id };
   } catch (e) {
     return { ok: false, reason: String(e.message || e), warnings: [], tabId: tab.id };
   }
