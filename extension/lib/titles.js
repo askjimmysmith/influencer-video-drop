@@ -39,7 +39,9 @@ const SINGLE = [
   (a) => `${a} Honest Review`,
   (a) => `Watch Before You Buy: ${a}`,
   (a) => `${a}: Does It Really Work?`,
-  (a) => `My Honest Take on the ${a}`
+  (a) => `My Honest Take on the ${a}`,
+  (a) => `How to Use the ${a}`,
+  (a) => `Is the ${a} Worth It?`
 ];
 
 const COMPARE = [

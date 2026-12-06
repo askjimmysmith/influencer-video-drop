@@ -1,4 +1,4 @@
-// Looks up a product's title and brand from its Amazon page (anonymously when it can).
+// Product titles, brands and parent ASINs, looked up by your web app (never from this browser).
 // Results are cached for 14 days so the same ASIN is only looked up once.
 const CACHE_KEY = 'productCache';
 const MAX_AGE = 14 * 24 * 60 * 60 * 1000;
@@ -17,48 +17,44 @@ async function readPage(url, credentials) {
   return res.text();
 }
 
+// Product details now come from your Google web app, which reads Amazon from Google's servers.
+// The extension itself never opens or reads Amazon product pages, so nothing ties those
+// lookups to your Amazon account or your browser.
+let lookup = null;      // (asin) => Promise<{asin,title,brand,image,parentAsin,selfParent,error}>
+let upcLookup = null;   // (upc) => Promise<{asin}>
+export function setLookup(fn, upcFn) { lookup = fn; upcLookup = upcFn || null; }
+
+// Save product details the web app already looked up (they come with each team video).
+export async function seedProducts(list) {
+  const c = await loadCache();
+  let changed = false;
+  for (const p of list || []) {
+    if (!p || !p.asin || !p.title) continue;
+    const cur = c[p.asin];
+    if (cur && cur.v === 7 && cur.title) continue;
+    c[p.asin] = { asin: p.asin, title: p.title, brand: p.brand || '', image: p.image || '', parentAsin: p.parentAsin || '',
+      selfParent: !!p.selfParent, hasVariations: !!p.parentAsin, v: 7, at: Date.now() };
+    changed = true;
+  }
+  if (changed) await chrome.storage.local.set({ [CACHE_KEY]: c });
+}
+
 export async function getProduct(asin) {
   const c = await loadCache();
   const hit = c[asin];
   if (hit && hit.title && hit.v === 7 && Date.now() - hit.at < MAX_AGE) return hit;
-
+  if (!lookup) return { asin, title: '', error: 'Not connected to your web app yet.' };
   try {
-    // Look the page up WITHOUT your Amazon sign-in. These background page reads don't look like
-    // a person browsing, and doing them as your account is what can make Amazon ask your account
-    // "are you human" in the middle of an upload. Only if Amazon blocks the anonymous read do we
-    // try once more as you.
-    let html = await readPage(`https://www.amazon.com/dp/${asin}`, 'omit');
-    // Never retry as your account: if Amazon blocks the anonymous read, skip it. The product
-    // name is read from Amazon's own tagging panel during the upload instead.
-    if (isBlocked(html)) return { asin, title: '', error: 'Amazon did not show this product right now. The name will be filled in from the upload page.' };
-    const doc = new DOMParser().parseFromString(html, 'text/html');
-    const title = (doc.querySelector('#productTitle')?.textContent || '').replace(/\s+/g, ' ').trim();
-    if (!title) {
-      const captcha = /captcha/i.test(html);
-      return { asin, title: '', error: captcha ? 'Amazon asked for a captcha. Open amazon.com in a tab once, then try again.' : 'Could not read the product title.' };
-    }
-    const brand = (doc.querySelector('#bylineInfo')?.textContent || '')
-      .replace(/\s+/g, ' ').trim()
-      .replace(/^Visit the\s+/i, '').replace(/\s+Store$/i, '').replace(/^Brand:\s*/i, '');
-    const image = doc.querySelector('#landingImage')?.getAttribute('src') || '';
-    const found = findParent(html, doc, asin);
-    const { hasVariations } = found;
-    const parentAsin = await confirmParent(found.candidates);
-    const clues = parentAsin ? null : found.clues;
-    const rec = { asin, title, brand, image, parentAsin, hasVariations, clues, selfParent: found.selfParent, v: 7, at: Date.now() };
+    const r = await lookup(asin);
+    if (!r || r.error || !r.title) return { asin, title: '', error: (r && r.error) || 'Could not read the product. The name will be filled in from the upload page.' };
+    const rec = { asin, title: r.title, brand: r.brand || '', image: r.image || '', parentAsin: r.parentAsin || '',
+      selfParent: !!r.selfParent, hasVariations: !!r.parentAsin, v: 7, at: Date.now() };
     c[asin] = rec;
     await chrome.storage.local.set({ [CACHE_KEY]: c });
     return rec;
   } catch (e) {
     return { asin, title: '', error: String(e.message || e) };
   }
-}
-
-function decode(html) {
-  return html
-    .replace(/&quot;|&#34;|&#x22;|\\u0022/gi, '"')
-    .replace(/&#39;|&#x27;|\\u0027/gi, "'")
-    .replace(/\\+"/g, '"');
 }
 
 // Products with variations (colors, sizes) can have a parent ASIN in the page data. But product
@@ -122,23 +118,15 @@ export async function getProducts(asins, { cacheOnly = false } = {}) {
   if (cacheOnly) return asins.map((a) => (c[a] && c[a].v === 7 && c[a].title ? c[a] : { asin: a, title: '' }));
   for (const a of asins) {
     const cached = c[a] && c[a].v === 7 && c[a].title;
-    out.push(await getProduct(a)); // one at a time, with a short pause, to be gentle with Amazon
-    if (!cached) await pause(800 + Math.random() * 1200);
+    out.push(await getProduct(a));
+    if (!cached) await pause(300);
   }
   return out;
 }
 
-// A filmer scanned a barcode instead of pasting a link. Search Amazon for it (signed in as you)
-// and take the first real product result. You confirm it in the review screen.
+// A filmer scanned a barcode instead of pasting a link. Your web app searches Amazon for it
+// (from Google's servers) and takes the first real result. You confirm it in the review screen.
 export async function asinFromUpc(upc) {
-  try {
-    let html = await readPage(`https://www.amazon.com/s?k=${encodeURIComponent(upc)}`, 'omit');
-    if (isBlocked(html)) return null;
-    const doc = new DOMParser().parseFromString(html, 'text/html');
-    const hit = [...doc.querySelectorAll('[data-component-type="s-search-result"][data-asin]')]
-      .find((el) => /^[A-Z0-9]{10}$/.test(el.getAttribute('data-asin')) && !el.querySelector('.puis-sponsored-label-text, .s-sponsored-label-text'));
-    return hit ? hit.getAttribute('data-asin') : null;
-  } catch (e) {
-    return null;
-  }
+  if (!upcLookup) return null;
+  try { const r = await upcLookup(upc); return (r && r.asin) || null; } catch (e) { return null; }
 }

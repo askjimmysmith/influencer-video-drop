@@ -155,6 +155,7 @@ export const THUMB_TEMPLATES = [
   { name: 'Watch Before You Buy', overlayText: 'Watch Before You Buy', overlayPos: 'bottom', overlayStyle: 'banner' },
   { name: 'Does It Work?', overlayText: 'Does It Work?', overlayPos: 'bottom', overlayStyle: 'yellow' },
   { name: 'Game Changer?', overlayText: 'Game Changer?', overlayPos: 'top', overlayStyle: 'badge' },
+  { name: 'How to use?', overlayText: 'How to use?', overlayPos: 'bottom', overlayStyle: 'yellow' },
   { name: 'No text', overlayText: '', overlayPos: 'bottom', overlayStyle: 'yellow' }
 ];
 

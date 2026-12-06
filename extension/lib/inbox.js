@@ -50,7 +50,7 @@ export async function saveConnection(link) {
   return c;
 }
 
-async function api(conn, params, body) {
+export async function api(conn, params, body) {
   const u = new URL(conn.url);
   u.searchParams.set('api', '1');
   u.searchParams.set('key', conn.key);
