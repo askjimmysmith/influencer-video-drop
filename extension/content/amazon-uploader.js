@@ -78,6 +78,23 @@
     return el.getAttribute('aria-checked') === 'true';
   }
 
+  const names = {};
+  // "Is it worth it? <short product name>!" from the name Amazon shows in the tagging panel.
+  function makeTitle(name, maxLen) {
+    let base = String(name || '').split(/,| - | \| |\(|\[/)[0].replace(/\s+/g, ' ').trim();
+    let words = base.split(' ').slice(0, 7);
+    let t = '';
+    const small = /^(for|with|and|the|of|to|in|on|by|a|an|&|-)$/i;
+    while (words.length) {
+      while (words.length && small.test(words[words.length - 1])) words.pop();
+      if (!words.length) break;
+      t = 'Is it worth it? ' + words.join(' ') + '!';
+      if (t.length <= maxLen) return t;
+      words.pop();
+    }
+    return '';
+  }
+
   async function tagOne(asin, job, warnings) {
     if (visualMatchesOpen()) { q(S.visualMatchesDeselect)?.click(); await sleep(400); }
 
@@ -111,6 +128,12 @@
       warnings.push(asin + ': used the first search result because Amazon did not show an exact match.');
     }
 
+    // Remember the product name Amazon shows, so a title can be made without reading product pages.
+    const box = wrapper || target.closest('[data-testid^="selectProductWrapper-"]') || target.closest('[data-testid="ocpProductListItem"]');
+    if (box) {
+      const line = (box.innerText || '').split('\n').map((t) => t.trim()).filter((t) => t.length > 12 && !/^\$|^\d+(\.\d+)? out of|ratings?$/i.test(t))[0];
+      if (line) names[asin] = line;
+    }
     if (!isChecked(target)) target.click();
     await sleep(500);
 
@@ -171,6 +194,11 @@
         if (btn) { btn.click(); await sleep(500); }
       }
 
+      if (!job.title && job.autoTitle) {
+        job.title = makeTitle(names[job.asins[0]] || Object.values(names)[0], job.maxLen || 60);
+        if (job.title) warnings.push('Title made from the product name on Amazon: "' + job.title + '"');
+        else warnings.push('No title was set. Add one on Amazon if you want.');
+      }
       if (job.title) {
         step('Setting the title');
         if (!(await retry(() => setTitle(job.title), 4, 600))) warnings.push('The title may not have saved. Check it on Amazon.');
@@ -203,7 +231,7 @@
       if (!finalBtn) return { ok: false, reason: `Could not find the "${draft ? 'Save draft' : 'Submit'}" button.`, warnings };
       finalBtn.click();
       await sleep(4000);
-      return { ok: true, warnings };
+      return { ok: true, warnings, title: job.title || '' };
     } finally {
       clearInterval(popupTimer);
     }
