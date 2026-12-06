@@ -50,7 +50,7 @@ export const DEFAULT_SETTINGS = {
   closeTabAfter: true,
   titleMaxLen: 60,           // Amazon's limit
   removeAutoCaption: true,
-  allowFirstResult: true,
+  allowFirstResult: false,  // never guess a product
   autoThumb: true,
   parentMode: 'both',       // when a product has a parent ASIN: tag the child AND the parent (Jimmy's rule)
   thumbTemplate: 'Mix it up', // default thumbnail look ('Mix it up' = a different look each video)
@@ -66,6 +66,7 @@ export async function getSettings() {
   s.titleMaxLen = Math.min(Number(s.titleMaxLen) || 60, 60); // Amazon allows 60 characters
   if (!s.parentModeChosen) s.parentMode = 'both';            // default: always tag the parent too
   if (!s.thumbChosen) s.thumbTemplate = 'Mix it up';         // vary the look by default
+  if (!s.firstResultChosen) s.allowFirstResult = false;      // guessing could tag the wrong product
   if (!s.modeChosen) s.mode = 'submit';                       // old default was draft
   if (!s.delayChosen) s.delaySec = 0;                         // old default was 20 seconds
   return s;

@@ -70,6 +70,7 @@ async function pageState(tabId) {
       return {
         url: location.href,
         hasForm: !window.__liuOldPage && !!document.querySelector('input[type="file"]'),
+        refused: /unable to support your request|sorry, something went wrong|we're sorry/i.test(text),
         human: /validateCaptcha|\/errors\//.test(location.href) ||
           /captcha|characters you see|not a robot|(are you|you are|you're|i am|i'm) (a )?human|solve (this|the) puzzle|continue shopping/i.test(text)
       };
@@ -83,12 +84,23 @@ async function pageState(tabId) {
 async function waitForUploadPage(tab, onStep) {
   const until = Date.now() + 10 * 60 * 1000;
   const plainUntil = Date.now() + 30000;
-  let asked = false;
+  let asked = false, reloads = 0;
   while (Date.now() < until) {
     let st;
     try { st = await pageState(tab.id); } catch (e) { await sleep(1500); continue; }
     if (/\/ap\/signin/.test(st.url)) throw new Error('You are not signed in to your Amazon Influencer account in this Chrome profile.');
     if (st.hasForm && /amazon\.com\/create\/post/.test(st.url)) return;
+    if (st.refused && !st.hasForm && !st.human) {
+      // Amazon showed an error page instead of the upload form. Wait a bit and load it once more.
+      if (reloads >= 1) throw new Error('Amazon showed "Sorry, we\'re unable to support your request" instead of the upload page.');
+      reloads++;
+      onStep('Amazon showed an error page. Waiting 20 seconds, then trying the upload page again');
+      await sleep(20000);
+      await chrome.tabs.update(tab.id, { url: 'https://www.amazon.com/create/post' });
+      await waitTabComplete(tab.id).catch(() => {});
+      await sleep(2500);
+      continue;
+    }
     if (st.human && !st.hasForm) {
       if (!asked) {
         asked = true;
@@ -127,7 +139,7 @@ async function waitForSubmitToFinish(tabId) {
 
 // One Amazon tab is reused for a whole batch, the way a person would: finish a post, then go back
 // to "Create post" in the same tab, instead of opening a brand-new tab for every video.
-export async function uploadToAmazon({ videoFile, thumbBlob, asins, title, autoTitle = false, maxLen = 60, settings, reuseTabId = null, closeWhenDone = true, onStep = () => {} }) {
+export async function uploadToAmazon({ videoFile, thumbBlob, asins, title, autoTitle = false, maxLen = 60, settings, reuseTabId = null, closeWhenDone = true, optionalAsins = [], onStep = () => {} }) {
   onStep('Opening Amazon');
   let tab = null;
   if (reuseTabId) {
@@ -165,7 +177,8 @@ export async function uploadToAmazon({ videoFile, thumbBlob, asins, title, autoT
         maxLen,
         mode: settings.mode === 'submit' ? 'submit' : 'draft',
         removeAutoCaption: !!settings.removeAutoCaption,
-        allowFirstResult: !!settings.allowFirstResult
+        allowFirstResult: !!settings.allowFirstResult,
+        optionalAsins
       }
     });
 
