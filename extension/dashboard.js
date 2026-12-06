@@ -424,9 +424,9 @@ function renderSettings() {
       <span class="hint">${state.connOk ? 'Connected.' : 'Paste the private link from your Influencer Video Drop setup. It starts with https://script.google.com.'}</span>
     </label>
     <h3>Uploading</h3>
-    <label>Extra seconds between uploads in a batch
-      <input type="number" name="delaySec" min="0" max="600" value="${s.delaySec}">
-      <span class="hint">Extra seconds on top of the short automatic pause (3 to 7 seconds, after Amazon finishes saving) before the next video starts in the same Amazon tab. 0 is fine. If Amazon ever asks you to prove you're human, the upload waits for you to finish it and then keeps going.</span>
+    <label>Seconds between uploads in a batch (30 or more)
+      <input type="number" name="delaySec" min="30" max="600" value="${s.delaySec}">
+      <span class="hint">Single uploads go through fine, but uploading one right after another makes Amazon ask if you're human. Spacing them out fixes that. Each wait is randomly a little shorter or longer than this. 75 is a good starting point. If Amazon still asks, raise it. 0 is fine. If Amazon ever asks you to prove you're human, the upload waits for you to finish it and then keeps going.</span>
     </label>
     <label class="check"><input type="checkbox" name="closeTabAfter" ${s.closeTabAfter ? 'checked' : ''}> Close the Amazon tab after a successful upload</label>
     <label class="check"><input type="checkbox" name="removeAutoCaption" ${s.removeAutoCaption ? 'checked' : ''}> Remove Amazon's auto-generated caption before setting our title</label>
@@ -818,10 +818,14 @@ async function runQueue(jobs) {
       log(`${jobs[i].id}: FAILED: ${e.message}`);
     }
     if (i < jobs.length - 1 && !state.stopAsked) {
-      // A short, human-length pause before going back to Create post in the same tab.
-      const settle = 3 + Math.round(Math.random() * 4) + (Number(state.settings.delaySec) || 0);
-      log(`Letting Amazon finish, next upload in ${settle} seconds`);
-      await sleep(settle * 1000);
+      // Single uploads always work; back-to-back ones trip Amazon's "are you human" check.
+      // So space them out like separate single uploads: the set time, give or take a third, at random.
+      const base = Math.max(30, Number(state.settings.delaySec) || 75);
+      const settle = Math.round(base * (0.67 + Math.random() * 0.66));
+      for (let left = settle; left > 0 && !state.stopAsked; left -= 15) {
+        log(`Spacing uploads out so Amazon treats each one like a single upload: next one in ${left} seconds`);
+        await sleep(Math.min(15, left) * 1000);
+      }
     }
   }
   state.running = false;
@@ -1126,7 +1130,7 @@ document.addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
     const s = state.settings;
-    s.delaySec = Math.max(0, Number(f.get('delaySec')) || 0);
+    s.delaySec = Math.max(30, Number(f.get('delaySec')) || 75);
     s.delayChosen = true;
     s.titleMaxLen = Math.min(60, Math.max(30, Number(f.get('titleMaxLen')) || 60));
     for (const k of ['closeTabAfter', 'removeAutoCaption', 'allowFirstResult', 'autoThumb', 'aiAutoFill']) s[k] = f.get(k) === 'on';
