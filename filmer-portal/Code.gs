@@ -24,11 +24,11 @@ const SUB_HEADERS = [
   'ID', 'Submitted At', 'Filmer', 'ASINs', 'Title Idea', 'Notes', 'Video File', 'Thumbnail File',
   'Status', 'Final Title', 'Status Updated', 'Note From Reviewer', 'Video Link',
   'Original File Name', 'Rights Signed By', 'Rights Agreed At', 'Rights Version', 'Pay Amount', 'Approved At',
-  'Filmer Code', 'Barcodes'
+  'Filmer Code', 'Barcodes', 'Paid At', 'Paid Note'
 ];
 const C = { // 1-based column numbers in Submissions
   id: 1, at: 2, filmer: 3, asins: 4, status: 9, finalTitle: 10, updated: 11, note: 12,
-  pay: 18, approvedAt: 19, code: 20, upcs: 21
+  pay: 18, approvedAt: 19, code: 20, upcs: 21, paidAt: 22, paidNote: 23
 };
 const ACCEPTED = ['ready', 'draft', 'uploaded']; // statuses that earn pay
 const NO_SYNC = ['uploaded'];                   // nothing changes after this
@@ -243,6 +243,12 @@ function api_(p, body) {
     if (action === 'save') return json_(apiSave_(body.card || {}));
     if (action === 'ping') return json_({ ok: true });
     if (action === 'storefront') return json_(apiStorefront_(body));
+    if (action === 'product') return json_(productInfo_(String(p.asin || body.asin || '')));
+    if (action === 'payroll') return json_(apiPayroll_());
+    if (action === 'pay') return json_(apiPay_(body, false));
+    if (action === 'unpay') return json_(apiPay_(body, true));
+    if (action === 'upc') return json_(upcToAsin_(String(p.upc || body.upc || '')));
+    if (action === 'enrich') return json_(enrichCards_(Number(p.max || body.max) || 8));
     return json_({ error: 'Unknown action' });
   } catch (err) {
     return json_({ error: String(err && err.message || err) });
@@ -306,6 +312,169 @@ function storefrontMap_() {
     });
   }
   return map;
+}
+
+// ---------------- product details (looked up from Google's servers, never from your browser) ----------------
+
+/** Reads an Amazon product page from Google's servers: title, brand, picture and parent ASIN when Amazon shows one. */
+function productInfo_(asin) {
+  asin = String(asin || '').toUpperCase();
+  if (!/^[A-Z0-9]{10}$/.test(asin)) return { asin: asin, error: 'Bad ASIN' };
+  const cache = CacheService.getScriptCache();
+  const hit = cache.get('p:' + asin);
+  if (hit) return JSON.parse(hit);
+  let res;
+  try {
+    res = UrlFetchApp.fetch('https://www.amazon.com/dp/' + asin, {
+      muteHttpExceptions: true, followRedirects: true,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        'Accept-Language': 'en-US,en;q=0.9',
+        'Accept': 'text/html,application/xhtml+xml'
+      }
+    });
+  } catch (e) { return { asin: asin, error: String(e.message || e) }; }
+  const code = res.getResponseCode();
+  const html = res.getContentText();
+  const tm = html.match(/id="productTitle"[^>]*>([\s\S]*?)<\/span>/);
+  if (!tm) return { asin: asin, error: 'Amazon did not show the page (' + code + (/captcha/i.test(html) ? ', robot check' : '') + ')' };
+  const clean = function (t) { return String(t || '').replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, ' ').trim(); };
+  const title = clean(tm[1]);
+  const bm = html.replace(/<style[\s\S]*?<\/style>/g, '').match(/id="bylineInfo"[^>]*>([\s\S]*?)<\/a>/);
+  const brand = bm ? clean(bm[1]).replace(/^Visit the\s+/i, '').replace(/\s+Store$/i, '').replace(/^Brand:\s*/i, '') : '';
+  const im = html.match(/data-old-hires="(https:[^"]+)"/) || html.match(/"hiRes":"(https:[^"]+)"/) || html.match(/id="landingImage"[^>]*?src="(https:[^"]+)"/);
+  // Parent ASIN only when it sits in this product's own page data (not a related product's).
+  const text = html.replace(/&quot;/g, '"').replace(/\\+"/g, '"');
+  const near = [];
+  let m; const re = /[pP]arent_?[aA][sS][iI][nN]"?\s*[:=]\s*"?([A-Z0-9]{10})\b/g;
+  while ((m = re.exec(text))) {
+    const around = text.slice(Math.max(0, m.index - 300), m.index + 300);
+    if (around.indexOf(asin) >= 0) near.push(m[1]);
+  }
+  const parents = near.filter(function (a) { return a !== asin; });
+  const out = { asin: asin, title: title, brand: brand, image: im ? im[1] : '', parentAsin: parents[0] || '', selfParent: !parents.length && near.length > 0 };
+  try { cache.put('p:' + asin, JSON.stringify(out), 21600); } catch (e) {}
+  return out;
+}
+
+// ---------------- paying filmers ----------------
+
+/** Every approved video with its pay and whether it has been paid, for the extension's Pay tab. */
+function apiPayroll_() {
+  const s = settings_();
+  const sh = tab_(TAB.subs);
+  const rows = [];
+  if (sh.getLastRow() > 1) {
+    sh.getRange(2, 1, sh.getLastRow() - 1, SUB_HEADERS.length).getValues().forEach(function (r) {
+      const st = String(r[C.status - 1]);
+      if (ACCEPTED.indexOf(st) < 0) return;
+      const iso = function (v) { return v instanceof Date ? v.toISOString() : String(v || ''); };
+      rows.push({
+        id: String(r[0]), filmer: String(r[C.filmer - 1]), code: String(r[C.code - 1] || ''),
+        submittedAt: iso(r[C.at - 1]), approvedAt: iso(r[C.approvedAt - 1]), status: st,
+        title: String(r[C.finalTitle - 1] || r[4] || ''), asins: String(r[C.asins - 1] || ''),
+        pay: Number(r[C.pay - 1]) || s.rate, paidAt: iso(r[C.paidAt - 1]), paidNote: String(r[C.paidNote - 1] || '')
+      });
+    });
+  }
+  return { rows: rows, rate: s.rate };
+}
+
+/** Marks videos paid (or not paid, to undo) and logs each filmer's total on the Payments tab. */
+function apiPay_(body, undo) {
+  const ids = (body.ids || []).map(String);
+  if (!ids.length) throw new Error('Pick at least one video.');
+  const method = String(body.method || '').slice(0, 60);
+  const note = String(body.note || '').slice(0, 200);
+  const s = settings_();
+  const sh = tab_(TAB.subs);
+  // Older sheets: add the Paid At / Paid Note headers if they aren't there yet.
+  const head = sh.getRange(1, 1, 1, Math.max(sh.getLastColumn(), 1)).getValues()[0];
+  if (head.length < C.paidNote) sh.getRange(1, head.length + 1, 1, C.paidNote - head.length).setValues([SUB_HEADERS.slice(head.length, C.paidNote)]).setFontWeight('bold');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const n = sh.getLastRow() - 1;
+    const data = sh.getRange(2, 1, n, C.paidNote).getValues();
+    const now = new Date();
+    const byFilmer = {};
+    let count = 0;
+    data.forEach(function (r, i) {
+      if (ids.indexOf(String(r[0])) < 0) return;
+      if (ACCEPTED.indexOf(String(r[C.status - 1])) < 0) return;
+      const isPaid = !!r[C.paidAt - 1];
+      if (undo ? !isPaid : isPaid) return;
+      const amt = Number(r[C.pay - 1]) || s.rate;
+      const who = String(r[C.filmer - 1]);
+      byFilmer[who] = byFilmer[who] || { amount: 0, ids: [] };
+      byFilmer[who].amount += amt;
+      byFilmer[who].ids.push(String(r[0]));
+      sh.getRange(i + 2, C.paidAt, 1, 2).setValues([undo ? ['', ''] : [now, (method ? method : '') + (note ? (method ? ' - ' : '') + note : '')]]);
+      count++;
+    });
+    const pay = tab_(TAB.pay);
+    Object.keys(byFilmer).forEach(function (who) {
+      const b = byFilmer[who];
+      pay.appendRow([now, who, undo ? -b.amount : b.amount, method || (undo ? 'Undo' : ''), (undo ? 'Undo: ' : 'Videos: ') + b.ids.join(', ') + (note ? ' (' + note + ')' : '')]);
+    });
+    try { refreshDashboard(); } catch (e) {}
+    return { ok: true, videos: count, totals: Object.keys(byFilmer).map(function (w) { return { filmer: w, amount: byFilmer[w].amount, videos: byFilmer[w].ids.length }; }) };
+  } finally { lock.releaseLock(); }
+}
+
+/** Finds the Amazon product for a scanned barcode (UPC/EAN) from Google's servers. */
+function upcToAsin_(upc) {
+  upc = String(upc || '').replace(/\D/g, '');
+  if (upc.length < 8) return { error: 'Bad barcode' };
+  let res;
+  try {
+    res = UrlFetchApp.fetch('https://www.amazon.com/s?k=' + upc, { muteHttpExceptions: true, headers: {
+      'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      'Accept-Language': 'en-US,en;q=0.9' } });
+  } catch (e) { return { error: String(e.message || e) }; }
+  const html = res.getContentText();
+  const re = /data-asin="([A-Z0-9]{10})"[^>]*data-component-type="s-search-result"|data-component-type="s-search-result"[^>]*data-asin="([A-Z0-9]{10})"/g;
+  let m;
+  while ((m = re.exec(html))) {
+    const a = m[1] || m[2];
+    const chunk = html.slice(m.index, m.index + 4000);
+    if (!/Sponsored/i.test(chunk.slice(0, 2500))) return { asin: a };
+  }
+  return { asin: '' };
+}
+
+/** Adds product details (and parent ASINs) to new job cards, so the extension never has to read Amazon pages. */
+function enrichCards_(max) {
+  const files = inboxFiles_();
+  let done = 0, failed = 0;
+  Object.keys(files).filter(function (n) { return /^LIV-\d+\.json$/.test(n); }).sort().reverse().some(function (n) {
+    if (done + failed >= max) return true;
+    const f = files[n];
+    let card;
+    try { card = JSON.parse(f.getBlob().getDataAsString()); } catch (e) { return false; }
+    if (card.productsLookedUp || !(card.asins || []).length || ['uploaded', 'draft', 'rejected'].indexOf(card.status) >= 0) return false;
+    const products = [];
+    let ok = true;
+    (card.asins || []).forEach(function (a) {
+      const info = productInfo_(a);
+      if (info.error) ok = false;
+      products.push(info);
+      Utilities.sleep(400);
+    });
+    card.products = products;
+    if (ok) {
+      card.productsLookedUp = new Date().toISOString();
+      // Jimmy's rule: always tag the parent along with the child.
+      products.forEach(function (pi) {
+        if (pi.parentAsin && card.asins.indexOf(pi.parentAsin) < 0) card.asins.push(pi.parentAsin);
+      });
+      card.parentApplied = 7;
+      done++;
+    } else failed++;
+    f.setContent(JSON.stringify(card, null, 2));
+    return false;
+  });
+  return { ok: true, enriched: done, failed: failed };
 }
 
 /** Replaces (or adds to) the On Storefront tab. body: { rows: [[asin, title, date]], replace: true|false } */
@@ -810,6 +979,7 @@ function markFilmed_(asins, name) {
 // locks in pay when a video is approved, refreshes the Creator Dashboard, and sends tax alerts.
 
 function syncStatuses() {
+  try { enrichCards_(10); } catch (e) { console.warn('enrich failed: ' + e); }
   const s = settings_();
   const sh = tab_(TAB.subs);
   if (sh.getLastRow() > 1) {
