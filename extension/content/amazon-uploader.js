@@ -52,12 +52,13 @@
     el.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
+  // Same way Multiseller Pro hands Amazon the file: the input's own files setter, then change, then input.
   function setFiles(input, file) {
     const dt = new DataTransfer();
     dt.items.add(file);
-    input.files = dt.files;
-    input.dispatchEvent(new Event('input', { bubbles: true }));
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'files').set.call(input, dt.files);
     input.dispatchEvent(new Event('change', { bubbles: true }));
+    input.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
   function b64ToBytes(b64) {
@@ -75,6 +76,7 @@
     if (!el) return false;
     const box = el.matches('input[type="checkbox"]') ? el : el.querySelector('input[type="checkbox"]');
     if (box) return box.checked;
+    if (el.matches('[data-testid="tagProductCheckBox"]')) return el.children.length > 0;
     return el.getAttribute('aria-checked') === 'true';
   }
 
@@ -83,9 +85,9 @@
   const PATTERNS = [
     (x) => 'Is it worth it? ' + x + '!',
     (x) => x + ' Honest Review',
-    (x) => 'Watch Before You Buy: ' + x,
+    (x) => 'Watch Before You Buy the ' + x,
     (x) => 'How to Use the ' + x,
-    (x) => x + ': Does It Really Work?'
+    (x) => 'Does the ' + x + ' Really Work?'
   ];
   const pattern = PATTERNS[Math.floor(Math.random() * PATTERNS.length)];
   function makeTitle(name, maxLen) {
@@ -130,6 +132,42 @@
     let target = wrapper ? (wrapper.querySelector(S.productCheckbox) || wrapper.querySelector('input[type="checkbox"]') || wrapper) : null;
 
     if (!target) {
+      // Searching an ASIN often shows the same product under a different color/size ASIN.
+      // Pick it when it's the only result, or when its name matches the product we expect.
+      const results = [...document.querySelectorAll('[data-testid^="selectProductWrapper-"]')];
+      const words = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w.length > 2);
+      const want = words((job.expectTitles || {})[asin]).slice(0, 8);
+      let pickBox = null, why = '';
+      if (results.length === 1) { pickBox = results[0]; why = 'the only search result'; }
+      else if (want.length) {
+        let best = 0;
+        for (const r of results) {
+          const have = new Set(words(r.innerText));
+          const score = want.filter((w) => have.has(w)).length;
+          if (score > best) { best = score; pickBox = r; }
+        }
+        if (best < Math.min(3, want.length)) pickBox = null; else why = 'the result whose name matches';
+      }
+      if (pickBox) {
+        target = pickBox.querySelector(S.productCheckbox) || pickBox.querySelector('input[type="checkbox"]') || pickBox;
+        const shown = (pickBox.getAttribute('data-testid') || '').replace('selectProductWrapper-', '');
+        warnings.push(asin + ': Amazon listed it as ' + (shown || 'a related ASIN') + ', so ' + why + ' was tagged.');
+      }
+    }
+
+    if (!target) {
+      // Multiseller Pro's way: tick the first result's checkbox (Amazon shows the same product
+      // under a related ASIN when you search a parent or a variation).
+      const cb = q(S.productCheckbox) || q(S.productListItem);
+      if (cb) {
+        target = cb;
+        const box = cb.closest('[data-testid^="selectProductWrapper-"]');
+        const shown = box ? (box.getAttribute('data-testid') || '').replace('selectProductWrapper-', '') : '';
+        warnings.push(asin + ': Amazon showed ' + (shown || 'a related listing') + ' for this search, so that result was tagged.');
+      }
+    }
+
+    if (!target) {
       if ((job.optionalAsins || []).includes(asin)) {
         warnings.push('Parent ASIN ' + asin + " didn't show up in Amazon's tag search, so it was skipped. The video is tagged to the product itself.");
         await retry(() => clickEl(S.backButton, 3000), 2, 500).catch(() => {});
@@ -142,13 +180,24 @@
     }
 
     // Remember the product name Amazon shows, so a title can be made without reading product pages.
-    const box = wrapper || target.closest('[data-testid^="selectProductWrapper-"]') || target.closest('[data-testid="ocpProductListItem"]');
+    const box = wrapper || target.closest('[data-testid^="selectProductWrapper-"]') || target.closest('[data-testid^="selectProductWrapper-"]') || target.closest('[data-testid="ocpProductListItem"]');
     if (box) {
       const line = (box.innerText || '').split('\n').map((t) => t.trim()).filter((t) => t.length > 12 && !/^\$|^\d+(\.\d+)? out of|ratings?$/i.test(t))[0];
       if (line) names[asin] = line;
     }
-    if (!isChecked(target)) target.click();
+    const shownAs = ((target.closest('[data-testid^="selectProductWrapper-"]') || {}).getAttribute?.('data-testid') || '').replace('selectProductWrapper-', '');
+    if (isChecked(target)) {
+      warnings.push(asin + ': the search showed ' + (shownAs || 'a product') + ', which was already ticked, so nothing new was added.');
+    } else {
+      target.click();
+      warnings.push(asin + ': ticked ' + (shownAs || 'the search result') + (shownAs && shownAs !== asin ? ' (Amazon listed it under that ASIN)' : '') + '.');
+    }
     await sleep(500);
+    // If the tick didn't take, click the row itself (Amazon sometimes listens there instead).
+    if (!isChecked(target)) {
+      const row = target.closest('[data-testid="ocpProductListItem"]') || target.closest('[data-testid^="selectProductWrapper-"]');
+      if (row && row !== target) { row.click(); await sleep(500); }
+    }
 
     await retry(() => clickEl(S.backButton, 3000), 2, 500);
     await sleep(500);
@@ -156,6 +205,7 @@
   }
 
   async function setTitle(title) {
+    title = String(title || '').replace(/\s*:\s*/g, ' ').replace(/\s+/g, ' ').trim(); // no colons on Amazon
     const el = await waitFor(S.titleInput, 6000);
     if (el.value !== title) {
       setValue(el, '');
@@ -270,7 +320,8 @@
           ack();
           if (running) return;
           running = true;
-          const video = new File(parts.video, meta.video.name || 'video.mp4', { type: meta.video.type || 'video/mp4' });
+          // Named and typed exactly like Multiseller Pro's uploads (video.mp4, video/mp4).
+          const video = new File(parts.video, 'video.mp4', { type: 'video/mp4' });
           const thumb = parts.thumb.length ? new File(parts.thumb, 'thumbnail.jpg', { type: 'image/jpeg' }) : null;
           parts = { video: [], thumb: [] };
           const step = (text) => { try { port.postMessage({ type: 'step', text }); } catch (e) {} };
