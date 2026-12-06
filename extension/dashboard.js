@@ -130,7 +130,7 @@ function applyParentMode(job, products) {
   return changed;
 }
 
-async function loadProducts(job, force = false) {
+async function loadProducts(job, force = false, opts = {}) {
   await matchUpcs(job);
   if ([4, 5, 6].includes(Number(job.parentApplied))) {
     const bad = await oldParentGuesses(job.asins);
@@ -138,7 +138,9 @@ async function loadProducts(job, force = false) {
     job.parentApplied = 0;
   }
   if (job._products && !force && job._productsKey === job.asins.join(',')) return job._products;
-  job._products = await getProducts(job.asins);
+  const products = await getProducts(job.asins, opts);
+  if (opts.cacheOnly) return products; // don't remember a partial list
+  job._products = products;
   job._productsKey = job.asins.join(',');
   return job._products;
 }
@@ -329,9 +331,9 @@ function renderSettings() {
       <span class="hint">${state.connOk ? 'Connected.' : 'Paste the private link from your Influencer Video Drop setup. It starts with https://script.google.com.'}</span>
     </label>
     <h3>Uploading</h3>
-    <label>Seconds to wait between uploads in a batch
+    <label>Extra seconds between uploads in a batch
       <input type="number" name="delaySec" min="0" max="600" value="${s.delaySec}">
-      <span class="hint">0 uploads them back to back, the way Multiseller Pro does. If Amazon ever asks you to prove you're human, the upload waits for you to finish it and then keeps going.</span>
+      <span class="hint">Extra seconds on top of the short automatic pause (8 to 14 seconds) that lets Amazon finish saving each video before the next one opens. 0 is fine. If Amazon ever asks you to prove you're human, the upload waits for you to finish it and then keeps going.</span>
     </label>
     <label class="check"><input type="checkbox" name="closeTabAfter" ${s.closeTabAfter ? 'checked' : ''}> Close the Amazon tab after a successful upload</label>
     <label class="check"><input type="checkbox" name="removeAutoCaption" ${s.removeAutoCaption ? 'checked' : ''}> Remove Amazon's auto-generated caption before setting our title</label>
@@ -632,7 +634,7 @@ function collectDrawer() {
 
 function validateForUpload(job) {
   if (!job.asins.length) return 'Add at least one ASIN.';
-  if (!job.title) return 'Add a title.';
+  if (!job.title && !job.autoTitle) return 'Add a title.';
   if (job.title.length > state.settings.titleMaxLen) return `The title is longer than ${state.settings.titleMaxLen} characters.`;
   return '';
 }
@@ -668,8 +670,9 @@ async function uploadJob(job) {
   const file = await getVideoFile(job, (p) => log(`${job.id}: downloading from Drive ${Math.round(p * 100)}%`));
   if (!file) throw new Error('The video file is missing.');
   if (!job.title) {
-    const products = await loadProducts(job);
+    const products = await loadProducts(job, false, { cacheOnly: true });
     job.title = templateTitles(products.filter((p) => p.title), job.titleIdea, s.titleMaxLen)[0] || '';
+    if (!job.title) job.autoTitle = true;
   }
   let thumb = null;
   try { thumb = await buildThumb(job, file); }
@@ -678,13 +681,14 @@ async function uploadJob(job) {
   await setStatus(job, 'uploading', { error: '', warnings: [] });
   render();
   const res = await uploadToAmazon({
-    videoFile: file, thumbBlob: thumb, asins: job.asins, title: job.title, settings: s,
+    videoFile: file, thumbBlob: thumb, asins: job.asins, title: job.title, autoTitle: !job.title, maxLen: s.titleMaxLen, settings: s,
     onStep: (t) => log(`${job.id}: ${t}`)
   });
   if (res.ok) {
     await setStatus(job, s.mode === 'submit' ? 'uploaded' : 'draft', { uploadedAt: new Date().toISOString(), warnings: res.warnings, error: '' });
     state.uploadedHere = state.uploadedHere || {};
     for (const a of job.asins) state.uploadedHere[a] = (job.title || '') + ' (' + job.id + ')';
+    if (res.title && !job.title) { job.title = res.title; saveJob(job).catch(() => {}); }
     if (job.source === 'inbox') forgetVideo(job);
     log(`${job.id}: done${res.warnings.length ? ' (with notes)' : ''}`);
   } else {
@@ -714,9 +718,12 @@ async function runQueue(jobs) {
       await setStatus(jobs[i], 'error', { error: e.message }).catch(() => {});
       log(`${jobs[i].id}: FAILED: ${e.message}`);
     }
-    if (i < jobs.length - 1 && !state.stopAsked && state.settings.delaySec > 0) {
-      log(`Waiting ${state.settings.delaySec} seconds before the next one`);
-      await sleep(state.settings.delaySec * 1000);
+    if (i < jobs.length - 1 && !state.stopAsked) {
+      // Let Amazon finish saving and close that tab before opening the next one, like a person would.
+      // Opening a new upload page while the last one is still saving looks automated.
+      const settle = 8 + Math.round(Math.random() * 6) + (Number(state.settings.delaySec) || 0);
+      log(`Letting Amazon finish, next upload in ${settle} seconds`);
+      await sleep(settle * 1000);
     }
   }
   state.running = false;
@@ -725,17 +732,21 @@ async function runQueue(jobs) {
   render();
 }
 
-async function prepJob(job) {
+// bulk: true means read nothing from Amazon in the background (only what's already looked up).
+// Background reads of Amazon pages are the likely trigger for Amazon's "are you human" check.
+async function prepJob(job, { bulk = false } = {}) {
   const s = state.settings;
+  const opts = bulk ? { cacheOnly: true } : {};
   await matchUpcs(job);
-  if (job.asins.length && applyParentMode(job, await loadProducts(job))) await loadProducts(job, true);
+  if (job.asins.length && applyParentMode(job, await loadProducts(job, false, opts)) && !bulk) await loadProducts(job, true);
   if (job.asins.length && !job.title) {
-    const products = (await loadProducts(job)).filter((p) => p.title);
+    const products = (await loadProducts(job, false, opts)).filter((p) => p.title);
     let ideas = templateTitles(products, job.titleIdea, s.titleMaxLen);
     if (s.aiAutoFill && aiReady(s) && products.length) {
       try { const ai = await aiTitles(products, job, s); if (ai.length) ideas = [...ai, ...ideas]; } catch (e) { console.warn(e); }
     }
     if (ideas[0]) job.title = ideas[0];
+    else job.autoTitle = true; // filled in on Amazon's page from the tagged product's name
   }
   if (!job.thumbMode) job.thumbMode = job._thumbId ? 'filmer' : (s.autoThumb ? 'frame' : 'none');
   applyDefaultLook(job);
@@ -749,7 +760,7 @@ async function autoPrep() {
     n++;
     state.busy = `Auto-filling ${n} of ${list.length}...`;
     renderToolbar();
-    try { await prepJob(job); await saveJob(job); }
+    try { await prepJob(job, { bulk: true }); await saveJob(job); }
     catch (e) { console.warn('Auto-fill failed for', job.id, e); }
   }
   state.busy = '';
@@ -767,7 +778,7 @@ async function bulkApprove(andUpload) {
     renderToolbar();
     try {
       if (job.status !== 'ready') {
-        await prepJob(job);
+        await prepJob(job, { bulk: true });
         const problem = validateForUpload(job);
         if (problem) { skipped.push(`${job.id}: ${problem}`); await saveJob(job).catch(() => {}); continue; }
         await setStatus(job, 'ready', { error: '' });
