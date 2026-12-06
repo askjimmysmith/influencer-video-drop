@@ -778,6 +778,8 @@ async function uploadJob(job, { reuseTabId = null, last = true } = {}) {
   const res = await uploadToAmazon({
     videoFile: file, thumbBlob: thumb, asins: job.asins, title: job.title, autoTitle: !job.title, maxLen: s.titleMaxLen, settings: s,
     reuseTabId, closeWhenDone: last,
+    // Parent ASINs we added ourselves: if Amazon's tag search can't find one, skip it instead of failing.
+    optionalAsins: (job._products || []).map((p) => p.parentAsin).filter((a) => a && job.asins.includes(a)),
     onStep: (t) => log(`${job.id}: ${t}`)
   });
   if (res.ok) {
@@ -1128,6 +1130,7 @@ document.addEventListener('submit', async (e) => {
     s.delayChosen = true;
     s.titleMaxLen = Math.min(60, Math.max(30, Number(f.get('titleMaxLen')) || 60));
     for (const k of ['closeTabAfter', 'removeAutoCaption', 'allowFirstResult', 'autoThumb', 'aiAutoFill']) s[k] = f.get(k) === 'on';
+    s.firstResultChosen = true;
     s.aiProvider = f.get('aiProvider');
     s.aiKey = String(f.get('aiKey') || '').trim();
     s.aiModel = String(f.get('aiModel') || '').trim();
