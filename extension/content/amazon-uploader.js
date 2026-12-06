@@ -105,6 +105,8 @@
     return '';
   }
 
+  const ticked = new Set(); // result rows ticked during this upload
+
   async function tagOne(asin, job, warnings) {
     if (visualMatchesOpen()) { q(S.visualMatchesDeselect)?.click(); await sleep(400); }
 
@@ -117,86 +119,60 @@
       await sleep(400);
     }
 
+    // Result rows currently on screen (hidden ones, like the already-selected list, are ignored).
+    const rows = () => {
+      const w = [...document.querySelectorAll('[data-testid^="selectProductWrapper-"]')].filter((r) => r.offsetParent !== null);
+      return w.length ? w : [...document.querySelectorAll(S.productListItem)].filter((r) => r.offsetParent !== null);
+    };
+    const rowId = (r) => (r.getAttribute('data-testid') || '').replace('selectProductWrapper-', '');
+    const before = rows().map(rowId).join(',');
+
     const input = await waitFor(S.productSearchInput, 6000);
     setValue(input, asin);
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
-    await sleep(1300);
+    await sleep(900);
 
     if (visualMatchesOpen()) {
       q(S.visualMatchesDeselect)?.click();
       throw new Error('Amazon opened visual matches instead of search');
     }
 
-    // Prefer the exact ASIN in the results.
-    const wrapper = await waitFor(S.productWrapperPrefix + asin + '"]', 5000).catch(() => null);
-    let target = wrapper ? (wrapper.querySelector(S.productCheckbox) || wrapper.querySelector('input[type="checkbox"]') || wrapper) : null;
-
-    if (!target) {
-      // Searching an ASIN often shows the same product under a different color/size ASIN.
-      // Pick it when it's the only result, or when its name matches the product we expect.
-      const results = [...document.querySelectorAll('[data-testid^="selectProductWrapper-"]')];
-      const words = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w.length > 2);
-      const want = words((job.expectTitles || {})[asin]).slice(0, 8);
-      let pickBox = null, why = '';
-      if (results.length === 1) { pickBox = results[0]; why = 'the only search result'; }
-      else if (want.length) {
-        let best = 0;
-        for (const r of results) {
-          const have = new Set(words(r.innerText));
-          const score = want.filter((w) => have.has(w)).length;
-          if (score > best) { best = score; pickBox = r; }
-        }
-        if (best < Math.min(3, want.length)) pickBox = null; else why = 'the result whose name matches';
-      }
-      if (pickBox) {
-        target = pickBox.querySelector(S.productCheckbox) || pickBox.querySelector('input[type="checkbox"]') || pickBox;
-        const shown = (pickBox.getAttribute('data-testid') || '').replace('selectProductWrapper-', '');
-        warnings.push(asin + ': Amazon listed it as ' + (shown || 'a related ASIN') + ', so ' + why + ' was tagged.');
-      }
-    }
-
-    if (!target) {
-      // Multiseller Pro's way: tick the first result's checkbox (Amazon shows the same product
-      // under a related ASIN when you search a parent or a variation).
-      const cb = q(S.productCheckbox) || q(S.productListItem);
-      if (cb) {
-        target = cb;
-        const box = cb.closest('[data-testid^="selectProductWrapper-"]');
-        const shown = box ? (box.getAttribute('data-testid') || '').replace('selectProductWrapper-', '') : '';
-        warnings.push(asin + ': Amazon showed ' + (shown || 'a related listing') + ' for this search, so that result was tagged.');
-      }
-    }
-
-    if (!target) {
+    // Wait for THIS search's results (not the last search's rows still on screen).
+    await waitUntil(() => {
+      const now = rows();
+      return now.some((r) => rowId(r) === asin) || (now.length && now.map(rowId).join(',') !== before);
+    }, 7000, 250);
+    const list = rows();
+    if (!list.length) {
       if ((job.optionalAsins || []).includes(asin)) {
         warnings.push('Parent ASIN ' + asin + " didn't show up in Amazon's tag search, so it was skipped. The video is tagged to the product itself.");
         await retry(() => clickEl(S.backButton, 3000), 2, 500).catch(() => {});
         return 'skipped';
       }
-      if (!job.allowFirstResult) throw new Error(asin + ' was not found in Amazon search');
-      target = q(S.productCheckbox) || q(S.productListItem);
-      if (!target) throw new Error('No search results for ' + asin);
-      warnings.push(asin + ': used the first search result because Amazon did not show an exact match.');
+      throw new Error('No search results for ' + asin);
     }
 
+    // The exact ASIN if Amazon shows it; otherwise the first result we haven't ticked yet.
+    let row = list.find((r) => rowId(r) === asin)
+      || list.find((r) => !ticked.has(rowId(r)))
+      || list[0];
+    const shownAs = rowId(row);
+    const target = row.querySelector(S.productCheckbox) || row.querySelector('input[type="checkbox"]') || row;
+
     // Remember the product name Amazon shows, so a title can be made without reading product pages.
-    const box = wrapper || target.closest('[data-testid^="selectProductWrapper-"]') || target.closest('[data-testid^="selectProductWrapper-"]') || target.closest('[data-testid="ocpProductListItem"]');
-    if (box) {
-      const line = (box.innerText || '').split('\n').map((t) => t.trim()).filter((t) => t.length > 12 && !/^\$|^\d+(\.\d+)? out of|ratings?$/i.test(t))[0];
-      if (line) names[asin] = line;
-    }
-    const shownAs = ((target.closest('[data-testid^="selectProductWrapper-"]') || {}).getAttribute?.('data-testid') || '').replace('selectProductWrapper-', '');
-    if (isChecked(target)) {
-      warnings.push(asin + ': the search showed ' + (shownAs || 'a product') + ', which was already ticked, so nothing new was added.');
+    const line = (row.innerText || '').split('\n').map((t) => t.trim()).filter((t) => t.length > 12 && !/^\$|^\d+(\.\d+)? out of|ratings?$/i.test(t))[0];
+    if (line) names[asin] = line;
+
+    if (ticked.has(shownAs) || target.getAttribute('aria-checked') === 'true') {
+      warnings.push(asin + ': the search showed ' + shownAs + ', which was already ticked.');
     } else {
+      const snap = target.outerHTML;
       target.click();
-      warnings.push(asin + ': ticked ' + (shownAs || 'the search result') + (shownAs && shownAs !== asin ? ' (Amazon listed it under that ASIN)' : '') + '.');
-    }
-    await sleep(500);
-    // If the tick didn't take, click the row itself (Amazon sometimes listens there instead).
-    if (!isChecked(target)) {
-      const row = target.closest('[data-testid="ocpProductListItem"]') || target.closest('[data-testid^="selectProductWrapper-"]');
-      if (row && row !== target) { row.click(); await sleep(500); }
+      await sleep(600);
+      // If nothing about the checkbox changed, Amazon may listen on the row instead.
+      if (target.outerHTML === snap && row !== target) { row.click(); await sleep(600); }
+      ticked.add(shownAs);
+      warnings.push(asin + ': ticked ' + shownAs + (shownAs !== asin ? ' (Amazon listed it under that ASIN)' : '') + '.');
     }
 
     await retry(() => clickEl(S.backButton, 3000), 2, 500);
