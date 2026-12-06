@@ -242,6 +242,7 @@ function api_(p, body) {
     if (action === 'chunk') return json_(apiChunk_(p));
     if (action === 'save') return json_(apiSave_(body.card || {}));
     if (action === 'ping') return json_({ ok: true });
+    if (action === 'storefront') return json_(apiStorefront_(body));
     return json_({ error: 'Unknown action' });
   } catch (err) {
     return json_({ error: String(err && err.message || err) });
@@ -260,7 +261,7 @@ function apiList_() {
   const files = inboxFiles_();
   const sh = tab_(TAB.subs);
   const jobs = [];
-  if (sh.getLastRow() < 2) return { jobs: jobs };
+  if (sh.getLastRow() < 2) return { jobs: jobs, storefront: storefrontMap_() };
   const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
   sh.getRange(2, 1, sh.getLastRow() - 1, SUB_HEADERS.length).getValues().forEach(function (r) {
     const id = String(r[0]);
@@ -280,7 +281,41 @@ function apiList_() {
       jobs.push(card);
     } catch (e) {}
   });
-  return { jobs: jobs };
+  return { jobs: jobs, storefront: storefrontMap_() };
+}
+
+/** Every ASIN that already has a video: the On Storefront tab plus team videos already sent to Amazon. */
+function storefrontMap_() {
+  const map = {};
+  const store = tab_(TAB.store);
+  if (store.getLastRow() > 1) {
+    store.getRange(2, 1, store.getLastRow() - 1, 2).getValues().forEach(function (r) {
+      const a = String(r[0]).trim().toUpperCase();
+      if (/^[A-Z0-9]{10}$/.test(a) && !map[a]) map[a] = String(r[1] || '').slice(0, 70);
+    });
+  }
+  const sh = tab_(TAB.subs);
+  if (sh.getLastRow() > 1) {
+    sh.getRange(2, 1, sh.getLastRow() - 1, C.finalTitle).getValues().forEach(function (r) {
+      const st = String(r[C.status - 1]);
+      if (st !== 'uploaded' && st !== 'draft') return;
+      String(r[C.asins - 1]).split(/[,\s]+/).forEach(function (a) {
+        a = a.trim().toUpperCase();
+        if (/^[A-Z0-9]{10}$/.test(a) && !map[a]) map[a] = String(r[C.finalTitle - 1] || r[0]).slice(0, 70) + ' (' + r[0] + ')';
+      });
+    });
+  }
+  return map;
+}
+
+/** Replaces (or adds to) the On Storefront tab. body: { rows: [[asin, title, date]], replace: true|false } */
+function apiStorefront_(body) {
+  const rows = (body.rows || []).filter(function (r) { return r && /^[A-Z0-9]{10}$/.test(String(r[0]).toUpperCase()); })
+    .map(function (r) { return [String(r[0]).toUpperCase(), String(r[1] || '').slice(0, 200), String(r[2] || '')]; });
+  const sh = tab_(TAB.store);
+  if (body.replace && sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, 3).clearContent();
+  if (rows.length) sh.getRange(Math.max(sh.getLastRow(), 1) + 1, 1, rows.length, 3).setValues(rows);
+  return { ok: true, added: rows.length, total: sh.getLastRow() - 1 };
 }
 
 /** Sends a piece of a video (or a thumbnail) from the inbox folder to the extension. */
