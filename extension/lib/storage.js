@@ -46,7 +46,7 @@ export async function idbDel(store, key) {
 
 export const DEFAULT_SETTINGS = {
   mode: 'submit',           // 'submit' (straight to Amazon) or 'draft'
-  delaySec: 0,              // pause between uploads in a batch (0 = back to back)
+  delaySec: 75,             // seconds between uploads in a batch (randomized +/- a third)
   closeTabAfter: true,
   titleMaxLen: 60,           // Amazon's limit
   removeAutoCaption: true,
@@ -68,7 +68,7 @@ export async function getSettings() {
   if (!s.thumbChosen) s.thumbTemplate = 'Mix it up';         // vary the look by default
   if (!s.firstResultChosen) s.allowFirstResult = false;      // guessing could tag the wrong product
   if (!s.modeChosen) s.mode = 'submit';                       // old default was draft
-  if (!s.delayChosen) s.delaySec = 0;                         // old default was 20 seconds
+  if (!s.delayChosen || Number(s.delaySec) < 30) s.delaySec = 75; // back-to-back uploads trip Amazon's human check
   return s;
 }
 
